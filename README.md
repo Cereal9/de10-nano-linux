@@ -1,6 +1,6 @@
 # de10-nano-linux
 
-Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). Reproducible build of mainline U-Boot, LTS kernel, and rootfs. FPGA designs and Linux drivers for the HPS-FPGA bridge will go in `hw/` and `sw/` later; both are empty for now.
+Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). Reproducible build of mainline U-Boot, LTS kernel, and rootfs. `hw/` holds FPGA designs built with Quartus Prime Lite (`make fpga`), and `sw/` holds board tools (`make sw`); see [docs/fpga.md](docs/fpga.md).
 
 ![Block diagram: the dev host builds the SD image and reaches the board over UART, Ethernet and microSD; on the Cyclone V, the HPS runs U-Boot, Linux and Debian and connects to the FPGA fabric through three bridges and the FPGA manager](docs/architecture.svg)
 
@@ -76,6 +76,8 @@ and device tree overlays can be applied through
   piece is built
 - [docs/flashing.md](docs/flashing.md): writing the card, first boot, what
   to check
+- [docs/fpga.md](docs/fpga.md): installing Quartus, building and loading
+  FPGA designs, the `hw/base` register map
 - [docs/boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout,
   FPGA loading
 - [docs/architecture.svg](docs/architecture.svg) (PNG:
@@ -92,8 +94,8 @@ bsp/kernel/     kernel config fragment, patches
 bsp/dts/        board DTS, overlays/
 bsp/rootfs/     packages.txt, setup.sh (runs in chroot), overlay/
 bsp/scripts/    build and flash scripts
-hw/             FPGA designs (later)
-sw/             drivers and applications (later)
+hw/             FPGA designs (hw/base: LEDs, switches, buttons on the LW bridge)
+sw/             board tools (sw/lwpio: test hw/base from Linux)
 docs/
 out/, src/      build output and fetched sources (not in git)
 ```

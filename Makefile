@@ -4,6 +4,8 @@
 #   make deps      install host packages (apt, needs sudo)
 #   make image     build everything -> out/de10-nano.img (+ .img.xz)
 #   make uboot | kernel | dtbs | rootfs
+#   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
+#   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
 #   make lint      shellcheck all scripts
 #   make clean     remove build output, keep fetched sources and caches
 #   make distclean remove out/ and src/
@@ -58,7 +60,7 @@ DEPS_PKGS := \
 	build-essential git ca-certificates bc bison flex cpio kmod rsync \
 	libssl-dev libgnutls28-dev uuid-dev libncurses-dev \
 	python3 python3-dev python3-setuptools python3-pyelftools swig \
-	gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf \
+	gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf libc6-dev-armhf-cross \
 	debootstrap debian-archive-keyring arch-test qemu-user qemu-user-binfmt \
 	dosfstools mtools e2fsprogs fdisk xz-utils openssl shellcheck
 
@@ -79,6 +81,7 @@ $(BUILD)/%.version: FORCE
 VERSION_u-boot := $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_DEFCONFIG) $(CROSS_COMPILE) debug=$(UBOOT_DEBUG)
 VERSION_linux  := $(LINUX_REPO) $(LINUX_TAG) $(LINUX_DEFCONFIG) $(CROSS_COMPILE)
 VERSION_debian := $(DEBIAN_SUITE) $(DEBIAN_ARCH) $(DEBIAN_MIRROR)
+VERSION_fpga   = $(QUARTUS_ROOTDIR) compress=$(RBF_COMPRESS)
 
 # ---------------------------------------------------------------------------
 # U-Boot
@@ -180,6 +183,38 @@ $(BUILD)/rootfs.stamp: $(ROOTFS_INPUTS)
 
 .PHONY: rootfs
 rootfs: check-host $(BUILD)/rootfs.stamp
+
+# ---------------------------------------------------------------------------
+# FPGA (needs Quartus; not part of `make image`)
+
+QUARTUS_ROOTDIR ?= $(HOME)/altera_lite/$(QUARTUS_VERSION)/quartus
+FPGA_DESIGN     ?= base
+# Must match the board's MSEL switches (SW10): `lwpio msel` on the board
+# says which. 0 = plain, for SW10 all ON (MSEL 00000). See docs/fpga.md.
+RBF_COMPRESS    ?= 0
+FPGA_RBF        := $(OUT)/fpga/$(FPGA_DESIGN).rbf
+
+.PHONY: fpga
+fpga: $(FPGA_RBF)
+
+$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/*) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
+	QUARTUS_ROOTDIR=$(QUARTUS_ROOTDIR) RBF_COMPRESS=$(RBF_COMPRESS) \
+		$(SCRIPTS)/build-fpga.sh hw/$(FPGA_DESIGN) $(BUILD)/fpga/$(FPGA_DESIGN) $@
+
+# ---------------------------------------------------------------------------
+# Board tools (sw/). Static, so they don't depend on the board's glibc.
+
+SW_TOOLS := $(OUT)/sw/lwpio
+
+.PHONY: sw
+sw: $(SW_TOOLS)
+
+# One directory per tool: sw/<name>/<name>.c -> out/sw/<name>
+.SECONDEXPANSION:
+$(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
+	@mkdir -p $(@D)
+	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $<
+	$(CROSS_COMPILE)strip $@
 
 # ---------------------------------------------------------------------------
 # SD card image
