@@ -1,2 +1,94 @@
 # de10-nano-linux
-Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). Reproducible build of mainline U-Boot, LTS kernel, and rootfs, plus FPGA designs and Linux drivers for the HPS-FPGA bridge.
+
+Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). Reproducible build of mainline U-Boot, LTS kernel, and rootfs. FPGA designs and Linux drivers for the HPS-FPGA bridge will go in `hw/` and `sw/` later; both are empty for now.
+
+| Component | Version |
+|---|---|
+| U-Boot | v2026.10, `socfpga_de10_nano_defconfig` |
+| Kernel | v6.18.67 (mainline stable, LTS) + configfs overlay patch |
+| Rootfs | Debian 13 trixie armhf, minbase + systemd, networkd, OpenSSH |
+| Toolchain | Ubuntu `gcc-arm-linux-gnueabihf` 15.2 |
+
+Exact pins are in [versions.env](versions.env).
+
+## Requirements
+
+- An x86_64 Debian or Ubuntu host. `make deps` installs packages with `apt`.
+  Tested on Ubuntu 26.04; other hosts need the same packages installed by
+  hand (see `DEPS_PKGS` in the Makefile).
+- sudo. `make deps`, the rootfs build (debootstrap and a chroot) and the
+  image step need root.
+- Internet access: the build clones U-Boot and Linux and downloads Debian
+  packages.
+- About 4 GB of free disk space for `src/` and `out/`.
+- A microSD card (the image is 288 MiB; any card of 1 GB or more works) and
+  a USB card reader.
+
+Every build target first runs `bsp/scripts/check-host.sh`. It stops with a
+message if a tool is missing, the Debian archive keyring isn't installed,
+or the qemu-arm binfmt handler isn't registered with the `F` flag. A
+cross-compiler version other than the pinned one only gives a warning.
+
+A first build takes a while: the kernel compiles, and the Debian packages
+are installed through qemu. Later builds only redo what changed.
+
+## Quick start
+
+```
+make deps     # once: host packages (sudo)
+make image    # -> out/de10-nano.img and .img.xz
+```
+
+Find the card reader's device name. Run `lsblk -d -o NAME,SIZE,MODEL,TRAN`
+before and after inserting the card; the new entry (for example `sda`,
+with the card's size) is the one to use:
+
+```
+bsp/scripts/flash.sh /dev/sda    # use your device name, not this example
+```
+
+`flash.sh` refuses non-removable disks and the disk holding `/`, shows the
+device's model and size, and writes only after you type `yes`. See
+[docs/flashing.md](docs/flashing.md).
+
+The board boots to a login on the UART (115200 8N1, mini-USB J4). Default
+user `de10`, password `de10nano`, which must be changed at first login. Set
+`USER_PASSWORD=...` to use your own.
+
+Status: tested on hardware up to the UART login, first-boot resize, SSH
+server start, and the FPGA manager and bridges in sysfs. DHCP on Ethernet
+and SSH login over the network are configured but not yet tested.
+
+The root filesystem grows to fill the card on first boot. Each board
+generates its own SSH host keys.
+
+FPGA: put an `.rbf` at `soc_system.rbf` on the boot partition (or build
+with `RBF=path/to.rbf`) and U-Boot programs it before Linux starts. From
+Linux, the FPGA manager, bridges, and regions are under `/sys/class/fpga_*`,
+and device tree overlays can be applied through
+`/sys/kernel/config/device-tree/overlays/`.
+
+## Docs
+
+- [docs/building.md](docs/building.md): build targets, settings, how each
+  piece is built
+- [docs/flashing.md](docs/flashing.md): writing the card, first boot, what
+  to check
+- [docs/boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout,
+  FPGA loading
+
+## Layout
+
+```
+Makefile        build entry point
+versions.env    pinned versions
+bsp/uboot/      U-Boot config fragment, patches
+bsp/kernel/     kernel config fragment, patches
+bsp/dts/        board DTS, overlays/
+bsp/rootfs/     packages.txt, setup.sh (runs in chroot), overlay/
+bsp/scripts/    build and flash scripts
+hw/             FPGA designs (later)
+sw/             drivers and applications (later)
+docs/
+out/, src/      build output and fetched sources (not in git)
+```
