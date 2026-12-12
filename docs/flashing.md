@@ -58,7 +58,13 @@ Expected on the UART:
 6. `de10-nano login:`
 
 Log in as `de10` (or your `USER_NAME`). With the default password you're
-asked to set a new one right away.
+asked to set a new one right away. It asks for the password twice before
+the new one: at `Password:` and again at `Current password:`, type
+`de10nano` both times. A wrong current password gives "Authentication
+token manipulation error" and drops you back to the login prompt.
+
+On the first boot only, `systemctl status ssh` may print a warning that
+the unit "changed on disk". It's harmless and gone after the next boot.
 
 ## What to check
 
