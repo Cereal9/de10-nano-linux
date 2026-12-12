@@ -4,7 +4,7 @@ From an unopened DE10-Nano to a Linux login over SSH, step by step. Allow
 about 15 minutes with a downloaded image, or 30 to 60 minutes if you build
 it yourself.
 
-1. [What you need](#1-what-you-need)
+1. [Prerequisites](#1-prerequisites): knowledge, tools, hardware
 2. [Get the image](#2-get-the-image): download it, or build it
 3. [Write the SD card](#3-write-the-sd-card)
 4. [Connect the board](#4-connect-the-board)
@@ -15,9 +15,80 @@ it yourself.
 
 [Troubleshooting](#troubleshooting) is at the end.
 
-## 1. What you need
+## 1. Prerequisites
 
-**Hardware**
+Like a course's prerequisites: **required** means you'll need it to follow
+this guide; **recommended** means it helps you understand what's happening
+or change the project, but every step explains itself without it.
+
+### Knowledge
+
+**Required**
+
+- Basic Linux command-line use: running commands, moving between folders
+  (`cd`, `ls`), using `sudo`, and reading an error message.
+- Editing a text file with any editor (`nano` is the simplest).
+
+**Recommended**
+
+| Area | Why it helps | Where it's used |
+|---|---|---|
+| Bash scripting | read and change the build, flash and test scripts | `bsp/scripts/`, `bsp/rootfs/setup.sh` |
+| C | board tools now, Linux kernel drivers next | `sw/lwpio/`, kernel and U-Boot patches |
+| Make | see what each build step does and what rebuilds | `Makefile` |
+| Computer architecture: memory-mapped registers, buses, interrupts | how Linux talks to the FPGA | `sw/lwpio/`, `hw/base/` |
+| Embedded Linux: bootloader, kernel configuration, device tree | change kernel options, add hardware, debug boot | `bsp/uboot/`, `bsp/kernel/`, `bsp/dts/` |
+| Linux administration: apt, systemd, networking (IP, DHCP, SSH) | manage the board, add packages and services | `bsp/rootfs/`, using the board |
+| Digital logic | understand the FPGA design | `hw/base/` |
+| Verilog | change or write FPGA designs | `hw/base/de10_nano_base.v` |
+| Git | get the code, track your changes | the whole repository |
+
+The repository has no Python or C++ code. Python is only a tool the U-Boot
+build uses, installed for you by `make deps`.
+
+New terms (SPL, device tree, chroot, MSEL, bridge ...) are explained in a
+few lines each in [background.md](background.md).
+
+### Tools
+
+You don't need to know these beforehand; the guide gives every command.
+Knowing what each one is for makes the output easier to follow.
+
+**On your PC**
+
+| Tool | What it's for | Step |
+|---|---|---|
+| `git` | download the repository | 2 |
+| `make` | run the build (`make deps`, `make image` ...) | 2b |
+| `apt`, `sudo` | install packages; run a command as administrator | 2b |
+| `sha256sum`, `gh` | check a download is intact and built by this repo's CI | 2a |
+| `lsblk` | list disks, to find the SD card | 3 |
+| `flash.sh` (uses `dd`, `xz`) | write the image to the card | 3 |
+| `picocom` | serial terminal for the board's console | 4, 5 |
+| `ssh`, `scp`, `ssh-copy-id`, `ssh-keygen` | log in to the board, copy files, set up key login | 6, 8 |
+| `board-test.sh` | check a running board | 7 |
+| Quartus Prime Lite | compile the FPGA design (optional) | 8 |
+
+**On the board**
+
+| Tool | What it's for |
+|---|---|
+| `ip`, `networkctl` | show the network address and link |
+| `systemctl`, `journalctl` | services and logs |
+| `dmesg` | kernel messages: drivers, FPGA loading |
+| `apt` | install software (run `sudo apt update` first) |
+| `de10-overlay` | load or remove an FPGA design and its devices |
+| `gpioget`, `evtest` | read the switches and buttons once the FPGA design is loaded |
+| `lwpio` | read and write the FPGA's registers directly (testing) |
+
+**Used by the build, behind the scenes**: the ARM cross compiler
+(`arm-linux-gnueabihf-gcc`), `debootstrap`, `chroot` and `qemu` (to
+assemble Debian for ARM on a PC), `dtc` (device tree compiler), and the
+file system tools that assemble the image. `make deps` installs them all.
+
+### Hardware and equipment
+
+**Required**
 
 | Item | Notes |
 |---|---|
@@ -26,20 +97,20 @@ it yourself.
 | microSD card, 1 GB or more | Writing the image erases the whole card, including the Terasic image the kit's card ships with. Use a spare card to keep that. |
 | microSD card reader | USB or built into the PC. |
 | USB cable, mini-B to your PC | For the serial console on the board's UART connector (J4). |
-| Ethernet cable | From the board to a router or switch that hands out addresses (DHCP), which almost every home or office network does. |
+| Ethernet cable and a router or switch | The board gets its address from the network (DHCP), as almost every home or office network provides. |
+| A PC running Linux | See below. |
 
-**A PC running Linux**
+**The PC**
 
-- To **download** a ready image: any Linux PC.
-- To **build** the image: an x86_64 PC with Ubuntu 26.04 (tested) or a
-  recent Debian, sudo rights, internet access, and about 4 GB of free
-  disk.
+| To | You need |
+|---|---|
+| Download a ready image | Any Linux PC with internet access. |
+| Build the image | x86_64, Ubuntu 26.04 (tested) or a recent Debian, sudo rights, internet access, about 4 GB of free disk. More CPU cores make the kernel build faster. |
+| Build FPGA designs (optional) | The same, plus about 12 GB for Quartus Prime Lite and its downloads. |
 
-**Board switches**
-
-Leave them as they are. The DE10-Nano always boots from the microSD card.
-The MSEL switches (SW10) only matter for loading an FPGA design: see
-[step 8](#8-optional-load-the-fpga-design).
+**Board switches.** Leave them as they are. The DE10-Nano always boots from
+the microSD card. The MSEL switches (SW10) only matter for loading an FPGA
+design: see [step 8](#8-optional-load-the-fpga-design).
 
 ## 2. Get the image
 
