@@ -9,11 +9,16 @@
 # Steps: debootstrap minbase (or unpack the cached result), copy
 # bsp/rootfs/overlay, install bsp/rootfs/packages.txt with apt in a qemu-arm
 # chroot, run bsp/rootfs/setup.sh in the chroot, clean up.
+#
+# With DEBIAN_SNAPSHOT set (versions.conf), all packages come from
+# snapshot.debian.org at that time, so rebuilds install the same versions. The
+# finished tree's apt sources point at the live mirrors instead, so the board
+# gets updates.
 set -euo pipefail
 
 top=$(cd "$(dirname "$0")/../.." && pwd)
-# shellcheck source-path=SCRIPTDIR/../.. source=versions.env
-source "$top/versions.env"
+# shellcheck source-path=SCRIPTDIR/../.. source=versions.conf
+source "$top/versions.conf"
 
 : "${ROOTFS_DIR:?}" "${CACHE_DIR:?}"
 
@@ -45,6 +50,37 @@ do_mount() {
 	mounts+=("$target")
 }
 
+# Where packages come from during the build.
+if [[ -n ${DEBIAN_SNAPSHOT:-} ]]; then
+	[[ $DEBIAN_SNAPSHOT =~ ^[0-9]{8}T[0-9]{6}Z$ ]] ||
+		die "DEBIAN_SNAPSHOT must look like 20261211T000000Z: $DEBIAN_SNAPSHOT"
+	build_mirror=http://snapshot.debian.org/archive/debian/$DEBIAN_SNAPSHOT
+	build_security=http://snapshot.debian.org/archive/debian-security/$DEBIAN_SNAPSHOT
+	base_id=$DEBIAN_SNAPSHOT
+else
+	build_mirror=$DEBIAN_MIRROR
+	build_security=http://security.debian.org/debian-security
+	base_id=live
+fi
+
+# apt sources file: write_sources <mirror> <security-mirror>
+write_sources() {
+	rm -f "$ROOTFS_DIR/etc/apt/sources.list"
+	cat >"$ROOTFS_DIR/etc/apt/sources.list.d/debian.sources" <<EOF
+Types: deb
+URIs: $1
+Suites: $DEBIAN_SUITE $DEBIAN_SUITE-updates
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+
+Types: deb
+URIs: $2
+Suites: $DEBIAN_SUITE-security
+Components: main
+Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
+EOF
+}
+
 mounted_under() {
 	findmnt -rn -o TARGET | grep -q -e "^$1\$" -e "^$1/"
 }
@@ -60,16 +96,16 @@ mkdir -p "$ROOTFS_DIR" "$CACHE_DIR/debootstrap" "$CACHE_DIR/apt-archives"
 # The minbase result is cached so that changing packages.txt, setup.sh or the
 # overlay doesn't repeat debootstrap. apt full-upgrade below brings a stale
 # cache up to date.
-base_tar="$CACHE_DIR/base-$DEBIAN_SUITE-$DEBIAN_ARCH.tar"
+base_tar="$CACHE_DIR/base-$DEBIAN_SUITE-$DEBIAN_ARCH-$base_id.tar"
 if [[ -f $base_tar ]]; then
 	log "Unpacking cached $DEBIAN_SUITE base ($(basename "$base_tar"))"
 	tar -xpf "$base_tar" -C "$ROOTFS_DIR" --numeric-owner
 else
-	log "debootstrap $DEBIAN_SUITE $DEBIAN_ARCH minbase"
+	log "debootstrap $DEBIAN_SUITE $DEBIAN_ARCH minbase from $build_mirror"
 	debootstrap --arch="$DEBIAN_ARCH" --variant=minbase \
 		--keyring=/usr/share/keyrings/debian-archive-keyring.gpg \
 		--cache-dir="$CACHE_DIR/debootstrap" \
-		"$DEBIAN_SUITE" "$ROOTFS_DIR" "$DEBIAN_MIRROR"
+		"$DEBIAN_SUITE" "$ROOTFS_DIR" "$build_mirror"
 	tar -cpf "$base_tar.tmp" -C "$ROOTFS_DIR" --numeric-owner .
 	mv "$base_tar.tmp" "$base_tar"
 fi
@@ -79,20 +115,13 @@ log "Copying overlay"
 rsync -a --chown=root:root --exclude=/authorized_keys \
 	"$top/bsp/rootfs/overlay/" "$ROOTFS_DIR/"
 
-rm -f "$ROOTFS_DIR/etc/apt/sources.list"
-cat >"$ROOTFS_DIR/etc/apt/sources.list.d/debian.sources" <<EOF
-Types: deb
-URIs: $DEBIAN_MIRROR
-Suites: $DEBIAN_SUITE $DEBIAN_SUITE-updates
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-
-Types: deb
-URIs: http://security.debian.org/debian-security
-Suites: $DEBIAN_SUITE-security
-Components: main
-Signed-By: /usr/share/keyrings/debian-archive-keyring.gpg
-EOF
+write_sources "$build_mirror" "$build_security"
+# A snapshot's Release files are past their Valid-Until date; their
+# signatures are still checked. Build-time only: removed below.
+build_apt_conf=$ROOTFS_DIR/etc/apt/apt.conf.d/99de10-build-snapshot
+if [[ -n ${DEBIAN_SNAPSHOT:-} ]]; then
+	echo 'Acquire::Check-Valid-Until "false";' >"$build_apt_conf"
+fi
 
 # --- Packages (in the chroot) ------------------------------------------------
 do_mount "$ROOTFS_DIR/proc" -t proc proc
@@ -127,6 +156,18 @@ log "Running setup.sh"
 install -m 0755 "$top/bsp/rootfs/setup.sh" "$ROOTFS_DIR/tmp/setup.sh"
 in_chroot /bin/bash /tmp/setup.sh
 rm -f "$ROOTFS_DIR/tmp/setup.sh"
+
+# Record exactly what was installed; `make release` publishes this list.
+# shellcheck disable=SC2016 # dpkg-query format, not shell variables
+in_chroot dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' |
+	sort >"$ROOTFS_DIR.packages"
+
+# Point the board at the live mirrors. The package lists fetched during the
+# build are for the build sources, so drop them: run `apt update` on the
+# board before installing anything.
+write_sources "$DEBIAN_MIRROR" http://security.debian.org/debian-security
+rm -f "$build_apt_conf"
+rm -rf "${ROOTFS_DIR:?}/var/lib/apt/lists/"*
 
 cleanup
 

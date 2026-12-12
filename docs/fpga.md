@@ -6,7 +6,7 @@ Prime Lite. `make image` doesn't need Quartus.
 ## Install Quartus
 
 Quartus Prime Lite 25.1std with Cyclone V support (pinned as
-`QUARTUS_VERSION` in `versions.env`). From Altera's download page for
+`QUARTUS_VERSION` in `versions.conf`). From Altera's download page for
 Quartus Prime Lite 25.1std on Linux, get the installer
 (`qinst-lite-linux-25.1std-1129.run`) and the Cyclone V device file
 (`cyclonev-25.1std.0.1129.qdz`) into one folder, then:
@@ -16,6 +16,21 @@ Quartus Prime Lite 25.1std on Linux, get the installer
     --download-dir "$PWD" --install-dir "$HOME/altera_lite/25.1std" \
     --components quartus,cyclonev
 ```
+
+These are the files this repo was built and tested with. Check yours
+before installing:
+
+```
+sha256sum qinst-lite-linux-25.1std-1129.run cyclonev-25.1std.0.1129.qdz
+```
+
+| File | Size | SHA-256 |
+|---|---|---|
+| `qinst-lite-linux-25.1std-1129.run` | 126,095,050 | `5c422347f33929cd85d7c99a0adf9925ee743834a05bdfe5ffe3e27fdcb01342` |
+| `cyclonev-25.1std.0.1129.qdz` | 1,443,834,466 | `d6e484fd1b0a47785bc8bcd318e427d4c9798f9276e9ef92985235865f6bcb6f` |
+
+Altera's download page lists its own checksums for each file; those are
+the authoritative ones if they differ.
 
 `--accept-eula` accepts Altera's license (use `--view-eula` to read it).
 Without `--nox11` the wrapper fails with `exec: -e: not found`. The

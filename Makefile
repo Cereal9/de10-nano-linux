@@ -6,6 +6,7 @@
 #   make uboot | kernel | dtbs | rootfs
 #   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
 #   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
+#   make release   image safe to publish -> out/release/ (see docs/building.md)
 #   make lint      shellcheck all scripts
 #   make clean     remove build output, keep fetched sources and caches
 #   make distclean remove out/ and src/
@@ -29,8 +30,11 @@ SHELL := /bin/bash
 # Stages run in order; each sub-build uses -j$(JOBS) internally.
 .NOTPARALLEL:
 
-include versions.env
+include versions.conf
+# A release uses the defaults only, never someone's local.mk.
+ifeq ($(filter release,$(MAKECMDGOALS))$(DE10_RELEASE),)
 -include local.mk
+endif
 
 TOP     := $(CURDIR)
 SRC     := $(TOP)/src
@@ -44,6 +48,8 @@ USER_NAME      ?= de10
 BOARD_HOSTNAME ?= de10-nano
 RBF            ?=
 SSH_KEY_ONLY   ?=
+# Public key(s) installed for USER_NAME, if the file exists. Git ignores it.
+AUTHORIZED_KEYS ?= $(TOP)/bsp/rootfs/overlay/authorized_keys
 ifeq ($(origin USER_PASSWORD),undefined)
 USER_PASSWORD  := de10nano
 PASSWORD_EXPIRE := 1
@@ -74,13 +80,13 @@ check-host:
 	@$(SCRIPTS)/check-host.sh
 
 # Version files change only when the pinned value changes, so bumping one
-# component in versions.env does not rebuild the others.
+# component in versions.conf does not rebuild the others.
 $(BUILD)/%.version: FORCE
 	@mkdir -p $(@D)
 	@echo '$(VERSION_$*)' | cmp -s - $@ || echo '$(VERSION_$*)' > $@
-VERSION_u-boot := $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_DEFCONFIG) $(CROSS_COMPILE) debug=$(UBOOT_DEBUG)
-VERSION_linux  := $(LINUX_REPO) $(LINUX_TAG) $(LINUX_DEFCONFIG) $(CROSS_COMPILE)
-VERSION_debian := $(DEBIAN_SUITE) $(DEBIAN_ARCH) $(DEBIAN_MIRROR)
+VERSION_u-boot := $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_COMMIT) $(UBOOT_DEFCONFIG) $(CROSS_COMPILE) debug=$(UBOOT_DEBUG)
+VERSION_linux  := $(LINUX_REPO) $(LINUX_TAG) $(LINUX_COMMIT) $(LINUX_DEFCONFIG) $(CROSS_COMPILE)
+VERSION_debian := $(DEBIAN_SUITE) $(DEBIAN_ARCH) $(DEBIAN_MIRROR) $(DEBIAN_SNAPSHOT)
 VERSION_fpga   = $(QUARTUS_ROOTDIR) compress=$(RBF_COMPRESS)
 
 # ---------------------------------------------------------------------------
@@ -97,7 +103,7 @@ UBOOT_PATCHDIRS := bsp/uboot/patches $(if $(UBOOT_DEBUG),bsp/uboot/debug-patches
 UBOOT_MAKE  := $(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_BUILD) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=
 
 $(UBOOT_SRC).fetched: $(BUILD)/u-boot.version $(wildcard $(addsuffix /*.patch,$(UBOOT_PATCHDIRS)))
-	$(SCRIPTS)/fetch-src.sh $(UBOOT_SRC) $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_PATCHDIRS)
+	$(SCRIPTS)/fetch-src.sh $(UBOOT_SRC) $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_COMMIT) $(UBOOT_PATCHDIRS)
 	@touch $@
 
 $(UBOOT_BUILD)/.config: $(UBOOT_SRC).fetched $(UBOOT_FRAGS)
@@ -123,7 +129,7 @@ MODULES_DIR := $(BUILD)/modules
 LINUX_MAKE  := $(MAKE) -C $(LINUX_SRC) O=$(LINUX_BUILD) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=
 
 $(LINUX_SRC).fetched: $(BUILD)/linux.version $(wildcard bsp/kernel/patches/*.patch)
-	$(SCRIPTS)/fetch-src.sh $(LINUX_SRC) $(LINUX_REPO) $(LINUX_TAG) bsp/kernel/patches
+	$(SCRIPTS)/fetch-src.sh $(LINUX_SRC) $(LINUX_REPO) $(LINUX_TAG) $(LINUX_COMMIT) bsp/kernel/patches
 	@touch $@
 
 $(LINUX_BUILD)/.config: $(LINUX_SRC).fetched $(LINUX_FRAG)
@@ -230,10 +236,29 @@ image: uboot kernel dtbs rootfs
 		UBOOT_SFP=$(OUT)/u-boot-with-spl.sfp RBF='$(abspath $(RBF))' \
 		USER_NAME='$(USER_NAME)' PASSWORD_HASH_FILE=$(BUILD)/password.hash \
 		PASSWORD_EXPIRE=$(PASSWORD_EXPIRE) BOARD_HOSTNAME='$(BOARD_HOSTNAME)' \
-		AUTHORIZED_KEYS=$(TOP)/bsp/rootfs/overlay/authorized_keys \
+		AUTHORIZED_KEYS='$(AUTHORIZED_KEYS)' \
 		SSH_KEY_ONLY='$(SSH_KEY_ONLY)' \
 		$(SCRIPTS)/build-image.sh
 	@rm -f $(BUILD)/password.hash
+
+# ---------------------------------------------------------------------------
+# Release: an image anyone can download. Built from a clean checkout of a
+# commit, with default settings and no SSH key; make-release.sh then checks
+# the image itself before writing checksums.
+
+RELEASE_DIR := $(OUT)/release
+# Settings that would make the image someone's personal one.
+RELEASE_FIXED := USER_NAME USER_PASSWORD BOARD_HOSTNAME SSH_KEY_ONLY RBF \
+	AUTHORIZED_KEYS UBOOT_DEBUG
+RELEASE_SET := $(strip $(foreach v,$(RELEASE_FIXED),$(if $(filter-out file undefined default,$(origin $(v))),$(v))))
+
+.PHONY: release
+release:
+	@[[ -z '$(RELEASE_SET)' ]] || { echo "release: unset these (defaults only): $(RELEASE_SET)" >&2; exit 1; }
+	@[[ -z "$$(git status --porcelain)" ]] || { git status --short; echo "release: commit or stash the changes above first" >&2; exit 1; }
+	$(MAKE) image DE10_RELEASE=1 AUTHORIZED_KEYS=
+	CROSS_COMPILE=$(CROSS_COMPILE) $(SCRIPTS)/make-release.sh $(IMAGE) $(ROOTFS_DIR).packages \
+		$(RELEASE_DIR) de10-nano-$$(git describe --tags --always)
 
 # ---------------------------------------------------------------------------
 # Housekeeping

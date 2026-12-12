@@ -2,9 +2,41 @@
 /out/
 /src/
 
-# Per-user secrets: never commit
+# Per-user settings and secrets: never commit. versions.conf holds the
+# version pins and is the only config file that belongs in git.
 /bsp/rootfs/overlay/authorized_keys
 /local.mk
+.env
+.env.*
+*.env
+*.pem
+*.key
+*.p12
+*.pfx
+*.kdbx
+id_rsa*
+id_ecdsa*
+id_ed25519*
+*secret*
+*credential*
+*password*
+
+# Quartus files, if a design is opened in the GUI inside hw/ (the build
+# itself works in out/build/fpga/)
+/hw/**/db/
+/hw/**/incremental_db/
+/hw/**/output_files/
+/hw/**/qdb/
+/hw/**/soc_system/
+/hw/**/soc_system.qsys
+/hw/**/soc_system.sopcinfo
+/hw/**/*.qpf
+/hw/**/*.qws
+/hw/**/*.rpt
+/hw/**/*.summary
+/hw/**/*.sof
+/hw/**/*.rbf
+/hw/**/.qsys_edit/
 
 # Editor/OS noise
 *.swp

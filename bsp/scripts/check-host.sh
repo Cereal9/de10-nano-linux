@@ -4,8 +4,8 @@
 set -euo pipefail
 
 top=$(cd "$(dirname "$0")/../.." && pwd)
-# shellcheck source-path=SCRIPTDIR/../.. source=versions.env
-source "$top/versions.env"
+# shellcheck source-path=SCRIPTDIR/../.. source=versions.conf
+source "$top/versions.conf"
 
 fail=0
 err() { echo "host: $*" >&2; fail=1; }
@@ -32,7 +32,7 @@ fi
 if command -v "${CROSS_COMPILE}gcc" >/dev/null; then
 	have=$("${CROSS_COMPILE}gcc" -dumpfullversion | cut -d. -f1,2)
 	if [[ $have != "$TOOLCHAIN_GCC_VERSION" ]]; then
-		echo "host: warning: ${CROSS_COMPILE}gcc is $have, versions.env pins $TOOLCHAIN_GCC_VERSION" >&2
+		echo "host: warning: ${CROSS_COMPILE}gcc is $have, versions.conf pins $TOOLCHAIN_GCC_VERSION" >&2
 	fi
 fi
 

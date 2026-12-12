@@ -40,7 +40,9 @@ block device: the image is assembled from regular files with mtools,
 
 ### Settings
 
-Set on the command line or in `local.mk` (untracked):
+Set on the command line or in `local.mk`. Git ignores `local.mk`, so a
+password set there stays on your machine. Don't put settings in
+`versions.conf`: it's public and holds only version pins.
 
 | Variable | Default | |
 |---|---|---|
@@ -79,11 +81,14 @@ hash goes into the image.
 
 | Target | Does | Rebuilds when |
 |---|---|---|
-| `uboot` | `out/u-boot-with-spl.sfp` | `UBOOT_*` in versions.env, `bsp/uboot/` changes (kbuild handles the rest) |
+| `uboot` | `out/u-boot-with-spl.sfp` | `UBOOT_*` in versions.conf, `bsp/uboot/` changes (kbuild handles the rest) |
 | `kernel` | `out/zImage`, modules | `LINUX_*`, `bsp/kernel/` changes |
 | `dtbs` | DTB and overlays | `bsp/dts/` changes, kernel tag changes |
 | `rootfs` | `out/build/rootfs/` | `DEBIAN_*`, `bsp/rootfs/{packages.txt,setup.sh,overlay/}` changes |
 | `image` | all of the above, then the image | always (about a minute) |
+| `release` | an image safe to publish, in `out/release/` (below) | always |
+| `fpga` | `out/fpga/<design>.rbf`, see [fpga.md](fpga.md) | `hw/<design>/` changes |
+| `sw` | `out/sw/<tool>` | `sw/<tool>/` changes |
 | `lint` | shellcheck on all scripts | |
 | `clean` | removes `out/` except the download cache; keeps `src/` | |
 | `distclean` | removes `out/` and `src/` | |
@@ -94,6 +99,71 @@ image stage on a copy of the rootfs. Changing them doesn't rebuild the rootfs.
 The debootstrap result is cached in `out/cache/` (and so are downloaded
 .debs), so a rootfs rebuild after editing `packages.txt` or `setup.sh` skips
 debootstrap. Delete `out/cache/` to start fresh.
+
+## Reproducibility
+
+Everything that goes into the image is pinned in `versions.conf`:
+
+- **U-Boot and kernel**: a tag and the commit it points to
+  (`UBOOT_COMMIT`, `LINUX_COMMIT`). `fetch-src.sh` stops the build if the
+  fetched tag resolves to any other commit, so a tag moved upstream can't
+  silently change the source.
+- **Debian packages**: `DEBIAN_SNAPSHOT`. debootstrap and apt install from
+  [snapshot.debian.org](https://snapshot.debian.org) as it was at that
+  time, so a build next year installs the same package versions as one
+  today. The rootfs build writes the exact list to
+  `out/build/rootfs.packages`. snapshot.debian.org is slower than the normal
+  mirrors and limits heavy use, so the first rootfs build takes longer.
+- **Toolchain**: the build warns if the cross compiler's version differs
+  from `TOOLCHAIN_GCC_VERSION`.
+- **Quartus**: `QUARTUS_VERSION`, with installer checksums in
+  [fpga.md](fpga.md).
+
+The image on the board points apt at the normal Debian mirrors, not the
+snapshot, so `apt upgrade` gets security fixes. The package lists from the
+build are removed from the image, so run `sudo apt update` before the first
+`apt install`.
+
+The same inputs give an image that behaves the same, but not a
+byte-identical one: file timestamps, filesystem UUIDs and the U-Boot build
+date differ between builds.
+
+## Releases
+
+`make release` builds an image that's safe for anyone to download, in
+`out/release/`:
+
+| File | |
+|---|---|
+| `de10-nano-<version>.img.xz` | the image |
+| `de10-nano-<version>.packages.txt` | every Debian package and version in it |
+| `de10-nano-<version>.buildinfo.txt` | git commit, build date, toolchain, `versions.conf` |
+| `SHA256SUMS` | checksums of the three files |
+
+`<version>` is `git describe --tags --always` (a tag such as `v1.0` if
+the commit has one, otherwise the short commit id).
+
+It refuses to build unless:
+
+- the git tree is clean, so the release matches a commit exactly
+- none of `USER_NAME`, `USER_PASSWORD`, `BOARD_HOSTNAME`, `SSH_KEY_ONLY`,
+  `RBF`, `AUTHORIZED_KEYS`, `UBOOT_DEBUG` is set (`local.mk` is not read
+  for a release)
+
+It builds without `authorized_keys`, then reads the finished image (with
+`debugfs`, no mounting) and stops if it finds any `authorized_keys`, any
+SSH host key, or a password that isn't expired. So the published image has
+the default user `de10` / `de10nano`, the password must be changed at first
+login, and every board generates its own SSH host keys.
+
+Your own image (`make image`) does contain your key and settings: never
+upload `out/de10-nano.img` itself.
+
+Downloaders check an image with:
+
+```
+sha256sum -c SHA256SUMS
+```
 
 ## How each piece is built
 
@@ -133,7 +203,7 @@ for the layout.
 
 ## Changing versions
 
-Edit `versions.env` and run `make image`. The affected source tree is
+Edit `versions.conf` and run `make image`. The affected source tree is
 re-cloned (shallow, at the new tag), and patches are re-applied. If a patch
 no longer applies, `git apply` fails and the build stops.
 
@@ -143,6 +213,19 @@ To find current versions:
 git ls-remote --tags --refs https://source.denx.de/u-boot/u-boot.git 'v20*' | grep -v rc | tail -3
 curl -s https://www.kernel.org/releases.json | python3 -c 'import json,sys; [print(r["moniker"], r["version"]) for r in json.load(sys.stdin)["releases"]]'
 ```
+
+When you change a tag, set its `*_COMMIT` too. `^{}` gives the commit an
+annotated tag points to:
+
+```
+git ls-remote https://source.denx.de/u-boot/u-boot.git 'refs/tags/v2026.10^{}'
+git ls-remote https://git.kernel.org/pub/scm/linux/kernel/git/stable/linux.git 'refs/tags/v6.18.67^{}'
+```
+
+To move to newer Debian packages, set `DEBIAN_SNAPSHOT` to a newer time
+(format `20261211T000000Z`, UTC; any time works, snapshot.debian.org serves
+the latest state at or before it). Empty `DEBIAN_SNAPSHOT` installs from
+`DEBIAN_MIRROR` directly, which is not reproducible.
 
 ## Kernel patch
 

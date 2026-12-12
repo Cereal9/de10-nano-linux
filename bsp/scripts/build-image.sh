@@ -16,7 +16,7 @@
 # Environment (all required; set by the Makefile):
 #   ROOTFS_DIR STAGE_DIR OUT_DIR IMAGE MODULES_DIR ZIMAGE DTB OVERLAYS_DIR
 #   UBOOT_SFP USER_NAME PASSWORD_HASH_FILE PASSWORD_EXPIRE BOARD_HOSTNAME
-#   AUTHORIZED_KEYS (may not exist)  RBF (may be empty)
+#   AUTHORIZED_KEYS (may be empty or not exist)  RBF (may be empty)
 #   SSH_KEY_ONLY (empty, 0 or 1)
 set -euo pipefail
 
@@ -26,7 +26,7 @@ log() { echo ">> $*"; }
 : "${ROOTFS_DIR:?}" "${STAGE_DIR:?}" "${OUT_DIR:?}" "${IMAGE:?}" "${MODULES_DIR:?}"
 : "${ZIMAGE:?}" "${DTB:?}" "${OVERLAYS_DIR:?}" "${UBOOT_SFP:?}" "${USER_NAME:?}"
 : "${PASSWORD_HASH_FILE:?}" "${PASSWORD_EXPIRE:?}" "${BOARD_HOSTNAME:?}"
-: "${AUTHORIZED_KEYS:?}" "${RBF=}" "${SSH_KEY_ONLY=}"
+: "${AUTHORIZED_KEYS=}" "${RBF=}" "${SSH_KEY_ONLY=}"
 
 [[ $EUID -eq 0 ]] || die "must run as root"
 [[ $STAGE_DIR == /*/* ]] || die "STAGE_DIR must be an absolute path: $STAGE_DIR"

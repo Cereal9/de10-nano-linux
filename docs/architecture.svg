@@ -33,7 +33,7 @@ text{fill:var(--ink);font:500 13px Inter,"Segoe UI",Helvetica,Arial,sans-serif}
 <text class="s" x="32" y="66">x86_64 · Ubuntu 26.04</text>
 
 <rect class="c" x="32" y="90" width="167" height="44" rx="6"/>
-<text class="t" x="115" y="109" text-anchor="middle">versions.env</text>
+<text class="t" x="115" y="109" text-anchor="middle">versions.conf</text>
 <text class="s" x="115" y="125" text-anchor="middle">pinned sources</text>
 <line class="w" x1="115" y1="134" x2="115" y2="158" marker-end="url(#ai)"/>
 <rect class="c" x="32" y="160" width="167" height="44" rx="6"/>

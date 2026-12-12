@@ -11,7 +11,10 @@ Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). R
 | Rootfs | Debian 13 trixie armhf, minbase + systemd, networkd, OpenSSH |
 | Toolchain | Ubuntu `gcc-arm-linux-gnueabihf` 15.2 |
 
-Exact pins are in [versions.env](versions.env).
+Exact pins are in [versions.conf](versions.conf): each tag with the commit
+it must resolve to, and a [snapshot.debian.org](https://snapshot.debian.org)
+date so every build installs the same Debian package versions. See
+[Reproducibility](docs/building.md#reproducibility).
 
 ## Requirements
 
@@ -58,8 +61,8 @@ user `de10`, password `de10nano`, which must be changed at first login. Set
 `USER_PASSWORD=...` to use your own.
 
 Status: tested on hardware: UART login, first-boot resize, DHCP on
-Ethernet, SSH login over the network, and the FPGA manager and bridges in
-sysfs.
+Ethernet, SSH login over the network, the FPGA manager and bridges in
+sysfs, and the `hw/base` design (LEDs, switches and buttons from Linux).
 
 The root filesystem grows to fill the card on first boot. Each board
 generates its own SSH host keys.
@@ -69,6 +72,18 @@ with `RBF=path/to.rbf`) and U-Boot programs it before Linux starts. From
 Linux, the FPGA manager, bridges, and regions are under `/sys/class/fpga_*`,
 and device tree overlays can be applied through
 `/sys/kernel/config/device-tree/overlays/`.
+
+## Your image vs. a published one
+
+`make image` builds your own image: it includes your SSH key
+(`bsp/rootfs/overlay/authorized_keys`) and anything you set in `local.mk`,
+such as a password. Git ignores both files, but the image contains them, so
+don't share `out/de10-nano.img`.
+
+To publish an image, use `make release`. It builds from a clean checkout
+with default settings and no key, checks the result for SSH keys and an
+unexpired password, and writes the image with its package list and
+`SHA256SUMS` to `out/release/`. See [Releases](docs/building.md#releases).
 
 ## Docs
 
@@ -88,7 +103,7 @@ and device tree overlays can be applied through
 
 ```
 Makefile        build entry point
-versions.env    pinned versions
+versions.conf   pinned versions (public: no settings or secrets)
 bsp/uboot/      U-Boot config fragment, patches
 bsp/kernel/     kernel config fragment, patches
 bsp/dts/        board DTS, overlays/
@@ -98,4 +113,5 @@ hw/             FPGA designs (hw/base: LEDs, switches, buttons on the LW bridge)
 sw/             board tools (sw/lwpio: test hw/base from Linux)
 docs/
 out/, src/      build output and fetched sources (not in git)
+local.mk        your settings, e.g. password (optional, not in git)
 ```
