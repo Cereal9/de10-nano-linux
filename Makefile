@@ -13,6 +13,9 @@
 #   USER_PASSWORD  its password; if not set, "de10nano" is used and must be
 #                  changed at first login
 #   BOARD_HOSTNAME hostname                           (default: de10-nano)
+#   SSH_KEY_ONLY   1: SSH accepts keys only, no passwords (needs
+#                  bsp/rootfs/overlay/authorized_keys). The serial console
+#                  still takes the password.               (default: off)
 #   RBF            optional FPGA image copied to the boot partition as
 #                  soc_system.rbf; U-Boot programs it at boot
 #   JOBS           parallel jobs                      (default: nproc)
@@ -38,6 +41,7 @@ JOBS    ?= $(shell nproc)
 USER_NAME      ?= de10
 BOARD_HOSTNAME ?= de10-nano
 RBF            ?=
+SSH_KEY_ONLY   ?=
 ifeq ($(origin USER_PASSWORD),undefined)
 USER_PASSWORD  := de10nano
 PASSWORD_EXPIRE := 1
@@ -192,6 +196,7 @@ image: uboot kernel dtbs rootfs
 		USER_NAME='$(USER_NAME)' PASSWORD_HASH_FILE=$(BUILD)/password.hash \
 		PASSWORD_EXPIRE=$(PASSWORD_EXPIRE) BOARD_HOSTNAME='$(BOARD_HOSTNAME)' \
 		AUTHORIZED_KEYS=$(TOP)/bsp/rootfs/overlay/authorized_keys \
+		SSH_KEY_ONLY='$(SSH_KEY_ONLY)' \
 		$(SCRIPTS)/build-image.sh
 	@rm -f $(BUILD)/password.hash
 

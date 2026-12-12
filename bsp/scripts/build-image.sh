@@ -17,6 +17,7 @@
 #   ROOTFS_DIR STAGE_DIR OUT_DIR IMAGE MODULES_DIR ZIMAGE DTB OVERLAYS_DIR
 #   UBOOT_SFP USER_NAME PASSWORD_HASH_FILE PASSWORD_EXPIRE BOARD_HOSTNAME
 #   AUTHORIZED_KEYS (may not exist)  RBF (may be empty)
+#   SSH_KEY_ONLY (empty, 0 or 1)
 set -euo pipefail
 
 die() { echo "image: $*" >&2; exit 1; }
@@ -25,7 +26,7 @@ log() { echo ">> $*"; }
 : "${ROOTFS_DIR:?}" "${STAGE_DIR:?}" "${OUT_DIR:?}" "${IMAGE:?}" "${MODULES_DIR:?}"
 : "${ZIMAGE:?}" "${DTB:?}" "${OVERLAYS_DIR:?}" "${UBOOT_SFP:?}" "${USER_NAME:?}"
 : "${PASSWORD_HASH_FILE:?}" "${PASSWORD_EXPIRE:?}" "${BOARD_HOSTNAME:?}"
-: "${AUTHORIZED_KEYS:?}" "${RBF=}"
+: "${AUTHORIZED_KEYS:?}" "${RBF=}" "${SSH_KEY_ONLY=}"
 
 [[ $EUID -eq 0 ]] || die "must run as root"
 [[ $STAGE_DIR == /*/* ]] || die "STAGE_DIR must be an absolute path: $STAGE_DIR"
@@ -36,6 +37,12 @@ for f in "$ZIMAGE" "$DTB" "$UBOOT_SFP" "$PASSWORD_HASH_FILE" "$OUT_DIR/kernel.re
 done
 [[ -d $ROOTFS_DIR/usr ]] || die "no rootfs in $ROOTFS_DIR (run: make rootfs)"
 [[ -z $RBF || -f $RBF ]] || die "RBF not found: $RBF"
+case $SSH_KEY_ONLY in
+"" | 0) SSH_KEY_ONLY=0 ;;
+1) [[ -s $AUTHORIZED_KEYS ]] ||
+	die "SSH_KEY_ONLY=1 needs a public key in $AUTHORIZED_KEYS (no key would lock out SSH)" ;;
+*) die "SSH_KEY_ONLY must be 0 or 1, not: $SSH_KEY_ONLY" ;;
+esac
 
 # Sizes in 512-byte sectors
 MIB=2048
@@ -115,6 +122,20 @@ if [[ -f $AUTHORIZED_KEYS ]]; then
 	home="$STAGE_DIR/home/$USER_NAME"
 	install -d -m 0700 -o "$uid" -g "$gid" "$home/.ssh"
 	install -m 0600 -o "$uid" -g "$gid" "$AUTHORIZED_KEYS" "$home/.ssh/authorized_keys"
+fi
+
+if [[ $SSH_KEY_ONLY == 1 ]]; then
+	log "SSH: key login only"
+	# Debian's sshd_config includes sshd_config.d/*.conf first, and the first
+	# value set for an option wins. KbdInteractiveAuthentication is already
+	# "no" in Debian's file; set here too so this file is complete on its own.
+	cat >"$STAGE_DIR/etc/ssh/sshd_config.d/10-de10-key-only.conf" <<-'EOF'
+		# Written by build-image.sh (SSH_KEY_ONLY=1). Passwords still work on
+		# the serial console. Delete this file and restart ssh to allow
+		# password login over SSH again.
+		PasswordAuthentication no
+		KbdInteractiveAuthentication no
+	EOF
 fi
 
 # --- Boot partition contents -------------------------------------------------

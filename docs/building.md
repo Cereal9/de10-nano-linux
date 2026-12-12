@@ -47,6 +47,7 @@ Set on the command line or in `local.mk` (untracked):
 | `USER_NAME` | `de10` | login user, in groups `sudo`, `adm`, `systemd-journal` |
 | `USER_PASSWORD` | `de10nano` | if left at the default, it must be changed at first login |
 | `BOARD_HOSTNAME` | `de10-nano` | |
+| `SSH_KEY_ONLY` | off | `1`: SSH accepts keys only, no passwords. Needs `authorized_keys` (below) |
 | `RBF` | (none) | FPGA image, copied to the boot partition as `soc_system.rbf` and to `/lib/firmware/` |
 | `JOBS` | `nproc` | |
 
@@ -59,6 +60,17 @@ USER_PASSWORD = something-long
 
 SSH key login: put a public key file at `bsp/rootfs/overlay/authorized_keys`.
 It's installed as `~USER_NAME/.ssh/authorized_keys` and is ignored by git.
+For example:
+
+```
+cp ~/.ssh/id_ed25519.pub bsp/rootfs/overlay/authorized_keys
+```
+
+With `SSH_KEY_ONLY = 1` as well, the image gets
+`/etc/ssh/sshd_config.d/10-de10-key-only.conf`, which turns off password
+login over SSH. The password still works on the serial console, so you can
+always get back in. The build stops if `SSH_KEY_ONLY=1` is set without an
+`authorized_keys` file.
 
 The password is hashed (`openssl passwd -6`) before it's used, and only the
 hash goes into the image.
