@@ -45,7 +45,9 @@ gh attestation verify de10-nano-*.img.xz --repo Cereal9/de10-nano-linux   # opti
 ```
 
 The second check proves the file was built by this repo's CI at that
-release tag. Write the image with `bsp/scripts/flash.sh` (below) or any SD
+release tag. It needs `gh` 2.49 or newer (Ubuntu's own `gh` package is
+older; GitHub's [install page](https://github.com/cli/cli#installation)
+has current builds). Write the image with `bsp/scripts/flash.sh` (below) or any SD
 card writer.
 
 ### Option 2: build it yourself
