@@ -31,6 +31,11 @@ checked, and everything here has been run on the board.
 
 ## Get started
 
+**New to the board?** Follow the
+[step-by-step guide](docs/getting-started.md): the hardware you need,
+building or downloading the image, wiring, first login, and loading the
+FPGA design. The short version:
+
 There are two ways to get an image. Both boot the same system.
 
 ### Option 1: download a release
@@ -158,6 +163,8 @@ the buttons as input events in `evtest`, and the raw registers with
 
 ## Docs
 
+- [getting-started.md](docs/getting-started.md): step by step from a new
+  board to an SSH login
 - [building.md](docs/building.md): targets, settings, reproducibility,
   releases, board self-test
 - [flashing.md](docs/flashing.md): writing the card, first boot
