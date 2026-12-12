@@ -10,7 +10,7 @@ SD card image; another builds an FPGA design that Linux loads at runtime
 and drives with stock kernel drivers. Every input is pinned, every build is
 checked, and everything here has been run on the board.
 
-![Block diagram: the dev host builds the SD image and reaches the board over UART, Ethernet and microSD; on the Cyclone V, the HPS runs U-Boot, Linux and Debian and connects to the FPGA fabric through three bridges and the FPGA manager](docs/architecture.svg)
+![Block diagram: the dev host builds the SD image and the FPGA design and reaches the board over UART, Ethernet and microSD; on the Cyclone V, the HPS runs U-Boot, Linux and Debian and connects through three bridges to the FPGA fabric, where hw/base puts the LEDs, switches and buttons on the lightweight bridge](docs/architecture.svg)
 
 ## Highlights
 
