@@ -53,7 +53,7 @@ Set on the command line or in `local.mk` (untracked):
 Example `local.mk`:
 
 ```
-USER_NAME = cesar
+USER_NAME = alice
 USER_PASSWORD = something-long
 ```
 
