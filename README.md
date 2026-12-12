@@ -75,8 +75,6 @@ You can personalise your image. Both files are ignored by git:
 - `bsp/rootfs/overlay/authorized_keys`: your SSH public key, for key login
 
 Your image then contains your password and key, so keep it to yourself.
-To publish an image for others, `make release` builds one with the
-defaults and checks it ([Releases](docs/building.md#releases)).
 
 ### Flash and boot
 

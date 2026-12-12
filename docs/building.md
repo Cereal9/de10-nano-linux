@@ -171,6 +171,14 @@ INFO  FPGA                   not configured (fpga0: power off); no .rbf on /boot
 
 ## Releases
 
+For the maintainer: you don't need this to build or use the image.
+
+Releases are published by CI: pushing a version tag (`git tag v0.2.0 &&
+git push origin v0.2.0`) runs `.github/workflows/release.yml`, which runs
+`make release`, signs build provenance for each file and creates the
+GitHub Release. Running `make release` locally does the same build and
+checks without publishing, which is a way to test before tagging.
+
 `make release` builds an image that's safe for anyone to download, in
 `out/release/`:
 
