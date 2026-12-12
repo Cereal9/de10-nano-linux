@@ -2,6 +2,8 @@
 
 Modern, minimal Debian trixie image for the Terasic DE10-Nano (Cyclone V SoC). Reproducible build of mainline U-Boot, LTS kernel, and rootfs. FPGA designs and Linux drivers for the HPS-FPGA bridge will go in `hw/` and `sw/` later; both are empty for now.
 
+![Block diagram: the dev host builds the SD image and reaches the board over UART, Ethernet and microSD; on the Cyclone V, the HPS runs U-Boot, Linux and Debian and connects to the FPGA fabric through three bridges and the FPGA manager](docs/architecture.svg)
+
 | Component | Version |
 |---|---|
 | U-Boot | v2026.10, `socfpga_de10_nano_defconfig` |
@@ -55,9 +57,9 @@ The board boots to a login on the UART (115200 8N1, mini-USB J4). Default
 user `de10`, password `de10nano`, which must be changed at first login. Set
 `USER_PASSWORD=...` to use your own.
 
-Status: tested on hardware up to the UART login, first-boot resize, SSH
-server start, and the FPGA manager and bridges in sysfs. DHCP on Ethernet
-and SSH login over the network are configured but not yet tested.
+Status: tested on hardware: UART login, first-boot resize, DHCP on
+Ethernet, SSH login over the network, and the FPGA manager and bridges in
+sysfs.
 
 The root filesystem grows to fill the card on first boot. Each board
 generates its own SSH host keys.
@@ -76,6 +78,9 @@ and device tree overlays can be applied through
   to check
 - [docs/boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout,
   FPGA loading
+- [docs/architecture.svg](docs/architecture.svg) (PNG:
+  [docs/architecture.png](docs/architecture.png)): block diagram of the
+  stack and the host, board and HPS-FPGA links
 
 ## Layout
 

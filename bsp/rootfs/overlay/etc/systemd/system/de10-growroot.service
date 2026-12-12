@@ -5,14 +5,17 @@ DefaultDependencies=no
 After=systemd-remount-fs.service
 Before=local-fs.target shutdown.target
 Conflicts=shutdown.target
+# Runs once: the marker is written after success. On failure there's no
+# marker and it retries at the next boot. A marker instead of disabling the
+# unit, because changing /etc/systemd/system during boot makes systemd flag
+# units there as "changed on disk" until the next daemon-reload.
+ConditionPathExists=!/var/lib/de10-growroot.done
 
 [Service]
 Type=oneshot
 RemainAfterExit=yes
 ExecStart=/usr/local/sbin/de10-growroot
-# Runs once: disable after success. On failure it stays enabled and retries
-# at the next boot.
-ExecStartPost=/usr/bin/systemctl --no-reload disable de10-growroot.service
+ExecStartPost=/usr/bin/touch /var/lib/de10-growroot.done
 
 [Install]
 WantedBy=local-fs.target

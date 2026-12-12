@@ -137,8 +137,10 @@ First boot only:
   would otherwise stop the boot on the serial console.
 - `de10-growroot.service` runs `/usr/local/sbin/de10-growroot`. It extends
   p2 to the end of the card (`sfdisk -N 2`, `partx -u`), grows ext4 online
-  with `resize2fs`, and then disables itself. If it fails, it stays enabled
-  and tries again at the next boot.
+  with `resize2fs`, and then writes `/var/lib/de10-growroot.done`, which
+  stops it from running again. If it fails, there's no marker and it tries
+  again at the next boot. Delete the marker and reboot to run it again (for
+  example after copying the image to a bigger card).
 
 ## SD card layout
 

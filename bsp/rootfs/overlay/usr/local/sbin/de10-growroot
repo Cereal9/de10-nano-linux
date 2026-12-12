@@ -2,7 +2,8 @@
 # Grow the partition holding / to the end of its disk, then grow the ext4
 # filesystem online. Safe to run again: both steps are no-ops once the
 # partition already ends at the end of the disk.
-# Run once by de10-growroot.service on first boot.
+# Run once by de10-growroot.service on first boot. To run it again, delete
+# /var/lib/de10-growroot.done and reboot.
 set -euo pipefail
 
 root_dev=$(findmnt -n -o SOURCE /)           # e.g. /dev/mmcblk0p2
