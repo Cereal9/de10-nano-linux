@@ -14,176 +14,176 @@ checked, and everything here has been run on the board.
 
 ## Highlights
 
-- **Mainline, not a vendor fork.** Upstream U-Boot v2026.10 and Linux
-  6.18 LTS. Getting there meant finding and fixing an upstream U-Boot bug:
-  a stale Kconfig guard that made SPL load itself instead of U-Boot
+- **Mainline, not a vendor fork.** Upstream U-Boot and Linux 6.18 LTS.
+  Getting there meant finding and fixing an upstream U-Boot bug that made
+  SPL load itself instead of U-Boot
   ([debugging notes](docs/debugging-notes.md#1-spl-loads-itself-instead-of-u-boot)).
-- **Reproducible.** U-Boot and kernel are pinned by tag *and* commit, and
-  the build stops if a tag moves. Debian packages come from
-  snapshot.debian.org at a fixed date, and the exact 139 package versions
-  are committed in a lockfile that CI enforces.
-- **Verifiable.** GitHub Actions builds the image from scratch on every
-  push. Releases are built by CI, not on a laptop, and each file carries a
-  signed build-provenance attestation (`gh attestation verify`).
-- **Safe to publish.** `make release` reads the finished image and
-  refuses to ship it with an SSH key, a pre-generated host key or a
-  non-expiring default password.
-- **FPGA the Linux way.** The Platform Designer system is a script, not GUI
-  state; Quartus runs from `make fpga`. A device tree overlay programs the
-  FPGA from Linux and turns its LEDs, buttons and switches into
-  `/sys/class/leds`, an input device and named GPIO lines, using mainline
-  drivers only. A `/dev/mem` tool remains for bare-register bring-up.
-- **Tested on hardware**, with a self-test that proves it
-  ([below](#tested-on-hardware)).
+- **Reproducible.** Sources pinned by tag *and* commit; Debian packages
+  from a fixed snapshot date, with every version in a lockfile that CI
+  enforces.
+- **Verifiable.** CI builds the image from scratch on every push.
+  Releases are built by CI and carry signed build provenance.
+- **FPGA the Linux way.** `make fpga` runs Quartus from scripts. A device
+  tree overlay programs the FPGA from Linux and turns its LEDs, buttons
+  and switches into normal Linux devices with mainline drivers.
+- **Tested on hardware**, with a [self-test](#tested-on-hardware) that
+  proves it.
 
-## What's inside
+## Get started
 
-| Component | Version |
-|---|---|
-| U-Boot | v2026.10, `socfpga_de10_nano_defconfig` + 1 fix |
-| Kernel | v6.18.67 (mainline stable, LTS) + configfs overlay patch |
-| Rootfs | Debian 13 trixie armhf, minbase + systemd, networkd, OpenSSH |
-| Toolchain | Ubuntu 26.04 `gcc-arm-linux-gnueabihf` 15.2 |
-| FPGA | Quartus Prime Lite 25.1std, `hw/base` design |
+There are two ways to get an image. Both boot the same system.
 
-All pins are in [versions.conf](versions.conf). See
-[Reproducibility](docs/building.md#reproducibility).
+### Option 1: download a release
 
-## Tested on hardware
-
-`bsp/scripts/board-test.sh` checks a running board over SSH. On a
-freshly flashed release image:
+No build needed. Download `de10-nano-<version>.img.xz` and `SHA256SUMS`
+from the [latest release](https://github.com/Cereal9/de10-nano-linux/releases/latest),
+then check them:
 
 ```
-PASS  kernel                 6.18.67 (pinned 6.18.67)
-PASS  memory (DDR3)          1000 MiB visible to Linux
-PASS  systemd                running, no failed units
-INFO  boot time              1.712s (kernel) + 8.290s (userspace) = 10.002s
-PASS  rootfs resized         29331 MiB on a 29819 MiB card (/dev/mmcblk0p2)
-PASS  SSH host key           SHA256:qojx6TJGdizip/zinxFzB9tGHz8XBC6elufQ9pkttbI
-PASS  time sync (NTP)        synchronized: yes
-PASS  packages               139 match packages.lock
-...
-14 passed, 0 warnings, 0 failed
+sha256sum -c SHA256SUMS --ignore-missing
+gh attestation verify de10-nano-*.img.xz --repo Cereal9/de10-nano-linux   # optional
 ```
 
-With `hw/base` loaded from Linux by its overlay, the test adds:
+The second check proves the file was built by this repo's CI at that
+release tag. Write the image with `bsp/scripts/flash.sh` (below) or any SD
+card writer.
 
-```
-PASS  FPGA                   configured (fpga0: operating)
-PASS  bridge lwhps2fpga      enabled
-PASS  hw/base LEDs           8 LEDs in /sys/class/leds (overlay loaded)
-19 passed, 0 warnings, 0 failed
-```
+### Option 2: build it yourself
 
-Also verified by hand: UART console, first-boot password change, DHCP and
-SSH, LED0 blinking its heartbeat trigger, the buttons as `KEY_PROG1` and
-`KEY_PROG2` events in `evtest`, and `hw/base` through raw registers with
-`lwpio`.
-
-## Quick start
-
-Download a release image, or build one:
+Needs an x86_64 Debian or Ubuntu host (tested on Ubuntu 26.04), sudo,
+internet access and about 4 GB of disk.
 
 ```
 make deps     # once: host packages (sudo)
 make image    # -> out/de10-nano.img and .img.xz
 ```
 
-Find the card reader's device name. Run `lsblk -d -o NAME,SIZE,MODEL,TRAN`
-before and after inserting the card; the new entry is the one to use:
+The first build takes a while; later builds only redo what changed.
+
+You can personalise your image. Both files are ignored by git:
+
+- `local.mk`: settings such as `USER_PASSWORD = something-long` or
+  `BOARD_HOSTNAME = mynano`
+  ([all settings](docs/building.md#settings))
+- `bsp/rootfs/overlay/authorized_keys`: your SSH public key, for key login
+
+Your image then contains your password and key, so keep it to yourself.
+To publish an image for others, `make release` builds one with the
+defaults and checks it ([Releases](docs/building.md#releases)).
+
+### Flash and boot
+
+Run `lsblk -d -o NAME,SIZE,MODEL,TRAN` before and after inserting the
+card; the new entry is the card reader. Then:
 
 ```
-bsp/scripts/flash.sh /dev/sda    # your device name, not this example
+bsp/scripts/flash.sh /dev/sda                        # your image from make image
+bsp/scripts/flash.sh /dev/sda de10-nano-v0.1.0.img.xz   # or a downloaded one
 ```
 
-`flash.sh` refuses non-removable disks and the disk holding `/`, shows the
-device's model and size, and writes only after you type `yes`. See
-[docs/flashing.md](docs/flashing.md).
+Use your device name, not `/dev/sda`. `flash.sh` refuses the system disk
+and non-removable disks, and writes only after you type `yes`.
 
-The board boots to a login on the UART (115200 8N1, mini-USB J4) and on
-SSH. User `de10`, password `de10nano`, which must be changed at first
-login. The root filesystem grows to fill the card, and the board generates
-its own SSH host keys.
+Log in on the UART (115200 8N1, mini-USB J4) or over SSH: user `de10`,
+password `de10nano` (or yours), changed at first login. On first boot the
+root filesystem grows to fill the card and the board generates its own SSH
+host keys. More in [docs/flashing.md](docs/flashing.md).
 
-FPGA: `make fpga` builds `hw/base` (needs Quartus), then
-`sudo de10-overlay apply base` on the board loads it. See
-[docs/fpga.md](docs/fpga.md).
+### Load the FPGA design (optional)
 
-## Requirements
+Building `hw/base` needs Quartus Prime Lite
+([install](docs/fpga.md#install-quartus)). Then copy the bitstream to the
+board and apply its overlay:
 
-- An x86_64 Debian or Ubuntu host, tested on Ubuntu 26.04. `make deps`
-  installs the packages with `apt`; other hosts need them by hand
-  (`DEPS_PKGS` in the Makefile).
-- sudo: the rootfs build (debootstrap, chroot) and the image step need
-  root. Nothing writes to a block device except `flash.sh`.
-- Internet access, and about 4 GB of disk for `src/` and `out/`.
-- A microSD card of 1 GB or more and a card reader.
-- For FPGA designs only: Quartus Prime Lite with Cyclone V support
-  ([docs/fpga.md](docs/fpga.md#install-quartus)).
+```
+make fpga                                   # -> out/fpga/base.rbf
+scp out/fpga/base.rbf de10@<board>:
+ssh -t de10@<board> 'sudo install -m 0644 base.rbf /usr/lib/firmware/ && sudo de10-overlay apply base'
+```
 
-`bsp/scripts/check-host.sh` runs before every build and stops with a clear
-message if a tool, the Debian keyring or the qemu-arm binfmt handler is
-missing.
+LED0 starts a heartbeat blink; the LEDs, buttons and switches are now
+Linux devices. See [docs/fpga.md](docs/fpga.md).
 
-## Your image vs. a published one
+## What's inside
 
-`make image` builds *your* image: it includes your SSH key
-(`bsp/rootfs/overlay/authorized_keys`) and anything you set in `local.mk`,
-such as a password. Git ignores both files, but the image contains them, so
-don't share `out/de10-nano.img`. To publish, use `make release`
-([Releases](docs/building.md#releases)).
+| Component | Version |
+|---|---|
+| U-Boot | v2026.10 + 1 fix |
+| Kernel | v6.18.67 (mainline stable, LTS) + configfs overlay patch |
+| Rootfs | Debian 13 trixie armhf: systemd, networkd, OpenSSH |
+| Toolchain | Ubuntu 26.04 `gcc-arm-linux-gnueabihf` 15.2 |
+| FPGA | Quartus Prime Lite 25.1std, `hw/base` design |
+
+Exact pins, including commits and the Debian snapshot date, are in
+[versions.conf](versions.conf). See
+[Reproducibility](docs/building.md#reproducibility).
+
+## Tested on hardware
+
+`bsp/scripts/board-test.sh <board-ip>` checks a running board over SSH.
+With `hw/base` loaded:
+
+```
+PASS  kernel                 6.18.67 (pinned 6.18.67)
+PASS  memory (DDR3)          1000 MiB visible to Linux
+PASS  systemd                running, no failed units
+PASS  rootfs resized         29324 MiB on a 29819 MiB card (/dev/mmcblk0p2)
+PASS  time sync (NTP)        synchronized: yes
+PASS  packages               142 match packages.lock
+PASS  FPGA                   configured (fpga0: operating)
+PASS  bridge lwhps2fpga      enabled
+PASS  hw/base LEDs           8 LEDs in /sys/class/leds (overlay loaded)
+...
+19 passed, 0 warnings, 0 failed
+```
+
+Also checked by hand: the UART console, the first-login password change,
+the buttons as input events in `evtest`, and the raw registers with
+`lwpio`.
 
 ## Roadmap
 
-- [x] **Platform**: mainline U-Boot, LTS kernel, Debian 13; first-boot
-  resize and host keys; reproducible, CI-built, signed releases
-- [x] **FPGA base design**: HPS + lightweight bridge + PIOs, built from
-  `make`; loaded by U-Boot or by a Linux overlay with mainline drivers
-- [ ] **Custom peripheral and driver** (next): an FPGA block of my own
-  with registers and an interrupt, its device tree binding, a Linux
-  platform driver and a userspace tool
-- [ ] **FPGA to memory data path**: stream data from the fabric into
-  DDR through the FPGA-to-SDRAM bridge with DMA
+- [x] **Platform**: mainline U-Boot, LTS kernel, Debian 13; reproducible,
+  CI-built, signed releases
+- [x] **FPGA base design**: LEDs, switches and buttons on the lightweight
+  bridge, loaded from Linux with mainline drivers
+- [ ] **Custom peripheral and driver** (next): an FPGA block with
+  registers and an interrupt, its device tree binding, a Linux platform
+  driver and a userspace tool
+- [ ] **FPGA to memory data path**: stream data from the fabric into DDR
+  with DMA
 - [ ] Send the U-Boot fix upstream
 
 ## Docs
 
-- [docs/building.md](docs/building.md): build targets, settings,
-  reproducibility, releases, board self-test
-- [docs/flashing.md](docs/flashing.md): writing the card, first boot
-- [docs/boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout,
-  FPGA loading
-- [docs/fpga.md](docs/fpga.md): Quartus, building and loading FPGA
-  designs, `hw/base`
-- [docs/debugging-notes.md](docs/debugging-notes.md): the problems hit
-  bringing this up, and how each was found and fixed
+- [building.md](docs/building.md): targets, settings, reproducibility,
+  releases, board self-test
+- [flashing.md](docs/flashing.md): writing the card, first boot
+- [boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout
+- [fpga.md](docs/fpga.md): Quartus, building and loading FPGA designs
+- [debugging-notes.md](docs/debugging-notes.md): problems hit during
+  bring-up, and how each was found and fixed
 
 ## Layout
 
 ```
 Makefile          build entry point; targets are listed at the top
-versions.conf     pinned versions (public: no settings or secrets)
+versions.conf     pinned versions
 bsp/uboot/        U-Boot config fragment, patches
 bsp/kernel/       kernel config fragment, patches
-bsp/dts/          board DTS, generic overlays
-bsp/rootfs/       packages.txt, packages.lock, setup.sh, overlay/ (files
-                  copied into the image)
+bsp/dts/          board device tree, generic overlays
+bsp/rootfs/       package list and lockfile, setup script, files copied
+                  into the image
 bsp/scripts/      build, release, flash and board-test scripts
-hw/base/          FPGA design: Platform Designer script, top level, pins,
-                  timing, device tree overlay
+hw/base/          FPGA design and its device tree overlay
 sw/lwpio/         register-level test tool for hw/base
 .github/          CI build and release workflows
 docs/
-local.mk          your settings, e.g. password (optional, not in git)
-out/, src/        build output and fetched sources (not in git)
 ```
 
 ## Licence
 
-GPL-2.0-only, the same as the Linux kernel, so the kernel and U-Boot
-patches can live in the repo under the repo's own licence. Every source
-file carries an `SPDX-License-Identifier` line. Upstream sources fetched
-into `src/` keep their own licences. Quartus Prime Lite, used to build the
-FPGA designs, is Altera's software under Altera's licence and isn't part
-of this repo.
+GPL-2.0-only, like the Linux kernel. Every source file carries an
+`SPDX-License-Identifier` line. Sources fetched into `src/` keep their own
+licences. Quartus Prime Lite is Altera's software and isn't part of this
+repo.
