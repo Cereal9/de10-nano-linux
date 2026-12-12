@@ -30,13 +30,17 @@ Output in `out/`:
 | `de10-nano.img`, `de10-nano.img.xz` | SD card image |
 | `u-boot-with-spl.sfp` | SPL + U-Boot (raw, partition 3) |
 | `zImage`, `socfpga_cyclone5_de10nano.dtb` | kernel and device tree |
-| `overlays/*.dtbo` | compiled overlays from `bsp/dts/overlays/` |
+| `overlays/*.dtbo` | compiled overlays from `bsp/dts/overlays/` and `hw/<design>/` |
 | `kernel.release` | kernel version string |
 
 `make rootfs` and `make image` call `sudo`. They need it for debootstrap,
 chroot, and reading root-owned files into the ext4 image. Nothing touches a
 block device: the image is assembled from regular files with mtools,
 `mke2fs -d`, `sfdisk` and `dd`.
+
+Run the build directly in a terminal, not piped (`make image | tee log`):
+with a pipe, the rootfs build has hung inside the chroot's `apt-get`. See
+[debugging-notes.md](debugging-notes.md#6-the-build-froze-and-left-mounts-behind).
 
 ### Settings
 
@@ -127,6 +131,43 @@ build are removed from the image, so run `sudo apt update` before the first
 The same inputs give an image that behaves the same, but not a
 byte-identical one: file timestamps, filesystem UUIDs and the U-Boot build
 date differ between builds.
+
+## Board self-test
+
+```
+bsp/scripts/board-test.sh <board-ip>
+```
+
+Checks a running board over SSH and prints PASS, WARN or FAIL per item:
+kernel version against `versions.conf`, CPU and memory, systemd state,
+first boot (rootfs resized, host keys, machine-id), clock and NTP, network
+and DNS, apt sources, the installed packages against `packages.lock`, and
+the FPGA (state, bridges, `hw/base` LEDs if the overlay is applied). It's
+read-only and uses no sudo; with password login it asks for the password
+once. Exit status is non-zero if anything failed.
+
+On a freshly flashed release image:
+
+```
+PASS  kernel                 6.18.67 (pinned 6.18.67)
+PASS  CPU                    armv7l, 2 cores
+PASS  memory (DDR3)          1000 MiB visible to Linux
+PASS  systemd                running, no failed units
+INFO  boot time              1.712s (kernel) + 8.290s (userspace) = 10.002s
+PASS  rootfs resized         29331 MiB on a 29819 MiB card (/dev/mmcblk0p2)
+PASS  rootfs writable        rw
+PASS  SSH host key           SHA256:qojx6TJGdizip/zinxFzB9tGHz8XBC6elufQ9pkttbI
+PASS  machine-id             set
+PASS  clock                  year 2026
+PASS  time sync (NTP)        synchronized: yes
+PASS  network                eth0 192.168.1.78/24, gateway 192.168.1.254
+PASS  DNS                    deb.debian.org -> 2a04:4e42:22::644
+PASS  apt sources            http://deb.debian.org/debian http://security.debian.org/debian-security
+PASS  packages               139 match packages.lock
+INFO  FPGA                   not configured (fpga0: power off); no .rbf on /boot
+
+14 passed, 0 warnings, 0 failed
+```
 
 ## Releases
 

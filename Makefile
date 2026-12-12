@@ -7,6 +7,8 @@
 #   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
 #   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
 #   make release   image safe to publish -> out/release/ (see docs/building.md)
+#   make check-lock  compare the built rootfs with bsp/rootfs/packages.lock
+#   make lock      update packages.lock from the built rootfs
 #   make lint      shellcheck all scripts
 #   make clean     remove build output, keep fetched sources and caches
 #   make distclean remove out/ and src/
@@ -27,6 +29,8 @@ SHELL := /bin/bash
 .SHELLFLAGS := -euo pipefail -c
 .DEFAULT_GOAL := image
 .DELETE_ON_ERROR:
+# Lets a prerequisite use the stem twice ($$*), e.g. hw/$$*/$$*.dtso.
+.SECONDEXPANSION:
 # Stages run in order; each sub-build uses -j$(JOBS) internally.
 .NOTPARALLEL:
 
@@ -151,7 +155,10 @@ kernel: check-host $(LINUX_BUILD)/.config
 
 DTS_BOARD  := bsp/dts/socfpga_cyclone5_de10nano-bsp.dts
 DTB        := $(OUT)/socfpga_cyclone5_de10nano.dtb
-OVERLAYS   := $(patsubst bsp/dts/overlays/%.dtso,$(OUT)/overlays/%.dtbo,$(wildcard bsp/dts/overlays/*.dtso))
+# Overlays: generic ones in bsp/dts/overlays/, and one per FPGA design next to
+# the design (hw/<name>/<name>.dtso, built as <name>.dtbo).
+OVERLAYS   := $(patsubst bsp/dts/overlays/%.dtso,$(OUT)/overlays/%.dtbo,$(wildcard bsp/dts/overlays/*.dtso)) \
+	$(foreach d,$(wildcard hw/*/),$(if $(wildcard $(d)$(notdir $(d:/=)).dtso),$(OUT)/overlays/$(notdir $(d:/=)).dtbo))
 DTC        := $(LINUX_BUILD)/scripts/dtc/dtc
 
 $(DTC): $(LINUX_BUILD)/.config
@@ -161,6 +168,9 @@ $(DTB): $(DTS_BOARD) $(DTC) $(LINUX_SRC).fetched $(SCRIPTS)/build-dtb.sh
 	$(SCRIPTS)/build-dtb.sh $(LINUX_SRC) $(DTC) $< $@
 
 $(OUT)/overlays/%.dtbo: bsp/dts/overlays/%.dtso $(DTC) $(LINUX_SRC).fetched $(SCRIPTS)/build-dtb.sh
+	$(SCRIPTS)/build-dtb.sh $(LINUX_SRC) $(DTC) $< $@
+
+$(OUT)/overlays/%.dtbo: hw/$$*/$$*.dtso $(DTC) $(LINUX_SRC).fetched $(SCRIPTS)/build-dtb.sh
 	$(SCRIPTS)/build-dtb.sh $(LINUX_SRC) $(DTC) $< $@
 
 .PHONY: dtbs
@@ -189,6 +199,24 @@ $(BUILD)/rootfs.stamp: $(ROOTFS_INPUTS)
 
 .PHONY: rootfs
 rootfs: check-host $(BUILD)/rootfs.stamp
+	@$(MAKE) -s check-lock || echo "rootfs: WARNING: packages differ from $(PACKAGES_LOCK) (see above)" >&2
+
+# The exact package versions in the image, committed so that a change shows
+# up in review and CI notices if a rebuild installs anything different.
+PACKAGES_LOCK ?= bsp/rootfs/packages.lock
+
+.PHONY: check-lock lock
+check-lock:
+	@[[ -f $(ROOTFS_DIR).packages ]] || { echo "check-lock: build the rootfs first" >&2; exit 1; }
+	@diff -u --label $(PACKAGES_LOCK) --label 'built rootfs' \
+		<(grep -v '^#' $(PACKAGES_LOCK) | LC_ALL=C sort) <(LC_ALL=C sort $(ROOTFS_DIR).packages) || \
+		{ echo "check-lock: package versions differ. If that's intended (packages.txt or DEBIAN_SNAPSHOT changed), run 'make lock' and commit it." >&2; exit 1; }
+	@echo "check-lock: $$(wc -l < $(ROOTFS_DIR).packages) packages match $(PACKAGES_LOCK)"
+
+lock:
+	@[[ -f $(ROOTFS_DIR).packages ]] || { echo "lock: build the rootfs first" >&2; exit 1; }
+	{ sed -n '1,2p' $(PACKAGES_LOCK); LC_ALL=C sort $(ROOTFS_DIR).packages; } > $(PACKAGES_LOCK).new
+	mv $(PACKAGES_LOCK).new $(PACKAGES_LOCK)
 
 # ---------------------------------------------------------------------------
 # FPGA (needs Quartus; not part of `make image`)
@@ -216,7 +244,6 @@ SW_TOOLS := $(OUT)/sw/lwpio
 sw: $(SW_TOOLS)
 
 # One directory per tool: sw/<name>/<name>.c -> out/sw/<name>
-.SECONDEXPANSION:
 $(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
 	@mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $<
@@ -259,6 +286,7 @@ release:
 	@# USER_PASSWORD is exported (it holds the default here); unset it so the
 	@# inner make also sees it unset and expires the default password.
 	env -u USER_PASSWORD $(MAKE) image DE10_RELEASE=1 AUTHORIZED_KEYS=
+	$(MAKE) -s check-lock
 	CROSS_COMPILE=$(CROSS_COMPILE) $(SCRIPTS)/make-release.sh $(IMAGE) $(ROOTFS_DIR).packages \
 		$(RELEASE_DIR) de10-nano-$$(git describe --tags --always)
 

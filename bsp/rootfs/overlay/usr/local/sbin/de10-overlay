@@ -1,0 +1,54 @@
+#!/bin/sh
+# Apply or remove a device tree overlay from /usr/lib/firmware/overlays/
+# through the configfs interface (kernel patch 0001-of-configfs-overlay).
+#
+#   de10-overlay apply <name>    load <name>.dtbo (may program the FPGA)
+#   de10-overlay remove <name>
+#   de10-overlay list            applied overlays and available ones
+#
+# At boot: systemctl enable de10-overlay@<name>
+set -eu
+
+cfs=/sys/kernel/config/device-tree/overlays
+fw=/usr/lib/firmware
+
+die() { echo "de10-overlay: $*" >&2; exit 1; }
+
+[ -d "$cfs" ] || mount -t configfs none /sys/kernel/config 2>/dev/null || true
+[ -d "$cfs" ] || die "no $cfs (kernel without OF_CONFIGFS?)"
+
+case ${1:-} in
+apply)
+	name=${2:?usage: de10-overlay apply <name>}
+	[ -f "$fw/overlays/$name.dtbo" ] || die "no $fw/overlays/$name.dtbo"
+	[ ! -d "$cfs/$name" ] || die "$name is already applied"
+	mkdir "$cfs/$name"
+	# Relative to /lib/firmware, like any firmware request.
+	if ! echo "overlays/$name.dtbo" >"$cfs/$name/path" ||
+		[ "$(cat "$cfs/$name/status")" != applied ]; then
+		rmdir "$cfs/$name"
+		die "applying $name failed; see: dmesg | tail"
+	fi
+	echo "de10-overlay: $name applied"
+	;;
+remove)
+	name=${2:?usage: de10-overlay remove <name>}
+	[ -d "$cfs/$name" ] || die "$name is not applied"
+	rmdir "$cfs/$name"
+	echo "de10-overlay: $name removed"
+	;;
+list)
+	echo "applied:"
+	for d in "$cfs"/*/; do
+		[ -d "$d" ] && echo "  $(basename "$d") ($(cat "$d/status"))"
+	done
+	echo "available ($fw/overlays):"
+	for f in "$fw"/overlays/*.dtbo; do
+		[ -f "$f" ] && echo "  $(basename "$f" .dtbo)"
+	done
+	;;
+*)
+	echo "usage: de10-overlay apply <name> | remove <name> | list" >&2
+	exit 2
+	;;
+esac

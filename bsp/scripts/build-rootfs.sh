@@ -160,7 +160,7 @@ rm -f "$ROOTFS_DIR/tmp/setup.sh"
 # Record exactly what was installed; `make release` publishes this list.
 # shellcheck disable=SC2016 # dpkg-query format, not shell variables
 in_chroot dpkg-query -W -f '${Package} ${Version} ${Architecture}\n' |
-	sort >"$ROOTFS_DIR.packages"
+	LC_ALL=C sort >"$ROOTFS_DIR.packages"
 
 # Point the board at the live mirrors. The package lists fetched during the
 # build are for the build sources, so drop them: run `apt update` on the

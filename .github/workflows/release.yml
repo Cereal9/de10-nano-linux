@@ -1,0 +1,77 @@
+# On a version tag (v1.2.3): build the image on GitHub's runner with
+# `make release`, sign build provenance for each file, and publish a GitHub
+# Release.
+#
+# The provenance attestation records which workflow, commit and runner built
+# each file. Anyone can check a download with:
+#   gh attestation verify de10-nano-<version>.img.xz --repo <owner>/de10-nano-linux
+# which proves the file came out of this workflow at that tag, not from
+# someone's laptop.
+
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  release:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 120
+    permissions:
+      contents: write     # create the release
+      id-token: write     # sign the attestation (Sigstore)
+      attestations: write # store the attestation
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          fetch-depth: 0 # `git describe` names the files after the tag
+
+      - name: Install host packages
+        run: make deps
+
+      - name: Build and check release image
+        run: make release
+
+      - name: Build board tools
+        run: |
+          make sw
+          version=$(git describe --tags --always)
+          cp out/sw/lwpio "out/release/lwpio-$version-armhf"
+          cd out/release && sha256sum -- * | grep -v ' SHA256SUMS$' > SHA256SUMS.new && mv SHA256SUMS.new SHA256SUMS
+
+      - uses: actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8 # v4.2.2
+        with:
+          subject-path: out/release/*
+
+      - name: Publish release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          version=$(git describe --tags --always)
+          {
+            echo "Debian 13 image for the Terasic DE10-Nano, built by GitHub Actions from \`$TAG\`."
+            echo
+            echo 'Login: `de10` / `de10nano` (you must change the password at first login).'
+            echo 'Each board generates its own SSH host keys on first boot.'
+            echo
+            echo '### Verify'
+            echo '```'
+            echo 'sha256sum -c SHA256SUMS'
+            echo "gh attestation verify de10-nano-$version.img.xz --repo $GITHUB_REPOSITORY"
+            echo '```'
+            echo
+            echo '### Build info'
+            echo '```'
+            cat "out/release/de10-nano-$version.buildinfo.txt"
+            echo '```'
+          } > notes.md
+          gh release create "$TAG" out/release/* --title "$TAG" --notes-file notes.md --verify-tag

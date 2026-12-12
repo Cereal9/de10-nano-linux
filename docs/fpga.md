@@ -106,20 +106,81 @@ DE10-Nano GHRD `.qsf`.
 
 ## Load and test on the board
 
-U-Boot programs `soc_system.rbf` from the boot partition and enables the
-bridges. On a running board:
+There are two ways to load a design. The Linux way is the one to use;
+the U-Boot way exists for designs without an overlay.
+
+### From Linux, with the overlay (no reboot)
+
+`hw/base/base.dtso` is a device tree overlay. Applying it programs the
+FPGA through the kernel's FPGA manager, then adds the design's blocks as
+ordinary Linux devices, using mainline drivers (`gpio-altera`, `leds-gpio`,
+`gpio-keys-polled`):
+
+| Board I/O | Linux | Try |
+|---|---|---|
+| `LED[7:0]` | `/sys/class/leds/de10:green:led0..7` | LED0 blinks a heartbeat |
+| `KEY[1:0]` | input device `de10-keys`, `KEY_PROG1`/`KEY_PROG2` | `evtest` |
+| `SW[3:0]` | GPIO lines `SW0`..`SW3` | `sudo gpioget`, `sudo gpiomon` |
+
+`make dtbs` builds the overlay into `out/overlays/base.dtbo`, and the image
+installs it in `/usr/lib/firmware/overlays/`. The bitstream isn't in the
+image (Quartus isn't part of the image build), so copy it over:
+
+```
+scp out/fpga/base.rbf de10@<board>:
+ssh de10@<board> sudo install -m 0644 base.rbf /usr/lib/firmware/base.rbf
+```
+
+On the board:
+
+```
+sudo de10-overlay apply base          # programs the FPGA, adds the devices
+cat /sys/class/fpga_manager/fpga0/state
+ls /sys/class/leds/
+echo 1 | sudo tee /sys/class/leds/de10:green:led7/brightness
+sudo gpioget SW0 SW1 SW2 SW3          # by line name; sudo gpioinfo lists all
+sudo evtest                           # pick de10-keys, press KEY0/KEY1
+sudo de10-overlay remove base         # removes the devices
+```
+
+To apply it at every boot:
+
+```
+sudo systemctl enable --now de10-overlay@base
+```
+
+`de10-overlay` (`/usr/local/sbin`) writes the overlay's path to the
+configfs interface in `/sys/kernel/config/device-tree/overlays/` and
+checks its status. `de10-overlay list` shows what's applied. If applying
+fails, `dmesg | tail` has the reason: usually a missing
+`/usr/lib/firmware/base.rbf`, or a bitstream that doesn't match the MSEL
+switches.
+
+Don't combine this with `/boot/soc_system.rbf` below: U-Boot would program
+the FPGA at boot, and the overlay would program it again.
+
+### From U-Boot, at boot
+
+U-Boot programs `soc_system.rbf` from the boot partition, if there is one,
+and enables the bridges. No devices are created; `lwpio` (below) talks to
+the hardware directly.
 
 ```
 scp out/fpga/base.rbf out/sw/lwpio de10@<board>:
-ssh de10@<board>
-sudo cp base.rbf /boot/soc_system.rbf && sudo reboot
+ssh -t de10@<board> 'sudo cp base.rbf /boot/soc_system.rbf && sudo reboot'
 ```
 
-After the reboot:
+To build the image with the design included this way: `make image
+RBF=out/fpga/base.rbf`. To remove it, delete `/boot/soc_system.rbf`.
+
+### lwpio: the registers directly
+
+`sw/lwpio` maps the lightweight bridge through `/dev/mem` and reads and
+writes the PIO registers itself. It's the bring-up tool: no drivers or
+device tree involved, so it shows whether the hardware works at all.
 
 ```
-cat /sys/class/fpga_manager/fpga0/state        # operating
-grep . /sys/class/fpga_bridge/*/{name,state}   # lwhps2fpga enabled
+sudo ./lwpio msel                              # bitstream format SW10 wants
 sudo ./lwpio led 0xa5                          # LEDs 0,2,5,7 on
 sudo ./lwpio sw                                # slide switches
 sudo ./lwpio key                               # buttons, 1 = pressed
@@ -128,7 +189,12 @@ sudo ./lwpio watch                             # SW -> LED[3:0], KEY -> LED[7:6]
 
 `lwpio` refuses to run unless the FPGA is configured and the lightweight
 bridge is enabled: reading the bridge with no design behind it hangs the
-CPU.
+CPU. With the overlay applied, the kernel drivers own the PIOs; `lwpio`
+still works, but the two will overwrite each other's LED values.
 
-To build the image with the design included instead: `make image
-RBF=out/fpga/base.rbf`. To remove it, delete `/boot/soc_system.rbf`.
+## Board self-test
+
+`bsp/scripts/board-test.sh <board-ip>` checks a running board over SSH,
+read-only, and reports the FPGA state, the bridges, and whether the
+`hw/base` LEDs are present, along with the rest of the system. See
+[building.md](building.md#board-self-test).

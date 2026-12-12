@@ -24,6 +24,10 @@ sudo
 # Kernel modules
 kmod
 
+# FPGA design devices: GPIO lines (gpioget, gpiomon) and input events
+gpiod
+evtest
+
 # First-boot rootfs grow: sfdisk (fdisk), resize2fs (e2fsprogs)
 fdisk
 e2fsprogs
