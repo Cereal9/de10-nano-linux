@@ -1,0 +1,38 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Terasic DE10-Nano, as used by this BSP.
+ *
+ * Mainline socfpga_cyclone5_de10nano.dts (kernel v6.18) already describes
+ * the board: KSZ9031 PHY on gmac1, SD card, UART0, I2C0 + ADXL345, GPIO,
+ * 1 GiB RAM, and a simple-bus at 0xff200000 (label "fpga") for devices behind
+ * the lightweight HPS-to-FPGA bridge.
+ *
+ * socfpga.dtsi leaves the bridge controllers disabled. Enable them so
+ * /sys/class/fpga_bridge/ is populated and FPGA regions can gate them.
+ * No "bridge-enable" property: the driver then leaves each bridge in the
+ * state U-Boot set (drivers/fpga/altera-hps2fpga.c, alt_fpga_bridge_probe).
+ *
+ * Built to socfpga_cyclone5_de10nano.dtb with -@ so overlays can use labels.
+ */
+
+#include "socfpga_cyclone5_de10nano.dts"
+
+/* Lightweight HPS-to-FPGA bridge: 2 MB window at 0xff200000 */
+&fpga_bridge0 {
+	status = "okay";
+};
+
+/* HPS-to-FPGA bridge: 960 MB window at 0xc0000000 */
+&fpga_bridge1 {
+	status = "okay";
+};
+
+/* FPGA-to-HPS bridge */
+&fpga_bridge2 {
+	status = "okay";
+};
+
+/*
+ * FPGA-to-SDRAM bridge (fpga_bridge3) stays disabled: enabling SDRAM ports
+ * needs matching settings in the FPGA design and U-Boot handoff.
+ */

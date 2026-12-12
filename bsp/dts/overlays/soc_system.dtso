@@ -1,0 +1,41 @@
+// SPDX-License-Identifier: GPL-2.0+
+/*
+ * Template FPGA region overlay. Applying it reprograms the FPGA with
+ * /lib/firmware/soc_system.rbf, with the bridges disabled while the FPGA is
+ * configured and re-enabled afterwards. The .rbf compression setting must
+ * match the MSEL switches (see docs/boot-flow.md).
+ *
+ *   mkdir /sys/kernel/config/device-tree/overlays/soc
+ *   echo overlays/soc_system.dtbo > /sys/kernel/config/device-tree/overlays/soc/path
+ *
+ * Remove with: rmdir /sys/kernel/config/device-tree/overlays/soc
+ *
+ * Add nodes for the soft IP in your design under the region. Child address
+ * is <bridge offset>: bridge 0 = HPS-to-FPGA, bridge 1 = lightweight.
+ */
+
+/dts-v1/;
+/plugin/;
+
+&{/soc/base_fpga_region} {
+	#address-cells = <2>;
+	#size-cells = <1>;
+
+	ranges = <0 0x00000000 0xc0000000 0x3c000000>,	/* HPS-to-FPGA */
+		 <1 0x00000000 0xff200000 0x00200000>;	/* LW HPS-to-FPGA */
+
+	firmware-name = "soc_system.rbf";
+	fpga-bridges = <&fpga_bridge0>, <&fpga_bridge1>, <&fpga_bridge2>;
+
+	/*
+	 * Example: an Altera PIO at LW bridge offset 0x0
+	 *
+	 * gpio@100000000 {
+	 *	compatible = "altr,pio-1.0";
+	 *	reg = <1 0x00000000 0x10>;
+	 *	altr,gpio-bank-width = <8>;
+	 *	#gpio-cells = <2>;
+	 *	gpio-controller;
+	 * };
+	 */
+};
