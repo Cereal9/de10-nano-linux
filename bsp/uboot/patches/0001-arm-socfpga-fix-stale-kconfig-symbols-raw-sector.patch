@@ -1,0 +1,30 @@
+From: de10-nano-linux BSP
+Subject: [PATCH] arm: socfpga: fix stale Kconfig symbols for SPL raw sector offset
+
+board_spl_mmc_get_uboot_raw_sector() adds the offset of U-Boot proper
+inside u-boot-with-spl.sfp (4 x SPL_PAD_TO). It is guarded by
+CONFIG_TARGET_SOCFPGA_ARRIA10 / CONFIG_TARGET_SOCFPGA_GEN5, which no
+longer exist (now ARCH_SOCFPGA_ARRIA10 / ARCH_SOCFPGA_GEN5), so the
+override is compiled out and SPL reads its own image at the start of
+the 0xA2 partition instead of U-Boot proper at +0x40000:
+
+  hdr: 01000000 ea00001f e59ff054 ... (SPL vectors, not 0x27051956)
+  mmc_load_image_raw_sector: mmc block read error
+
+Seen on DE10-Nano with U-Boot v2026.10. Not yet sent upstream.
+
+diff --git a/arch/arm/mach-socfpga/board.c b/arch/arm/mach-socfpga/board.c
+index b202ca25..b662afc1 100644
+--- a/arch/arm/mach-socfpga/board.c
++++ b/arch/arm/mach-socfpga/board.c
+@@ -210,8 +210,8 @@ void lmb_arch_add_memory(void)
+ }
+ #endif
+ 
+-#if (defined(CONFIG_TARGET_SOCFPGA_ARRIA10) || \
+-     defined(CONFIG_TARGET_SOCFPGA_GEN5)) && defined(CONFIG_XPL_BUILD)
++#if (defined(CONFIG_ARCH_SOCFPGA_ARRIA10) || \
++     defined(CONFIG_ARCH_SOCFPGA_GEN5)) && defined(CONFIG_XPL_BUILD)
+ unsigned long board_spl_mmc_get_uboot_raw_sector(struct mmc *mmc,
+ 						 unsigned long raw_sect)
+ {
