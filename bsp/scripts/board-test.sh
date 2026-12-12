@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Check a running DE10-Nano over SSH and print PASS / WARN / FAIL per item.
 #
 # Usage: board-test.sh [user@]host

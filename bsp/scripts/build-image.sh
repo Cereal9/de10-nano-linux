@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Assemble the SD card image. Runs as root (sudo) from `make image`.
 #
 # Works only on regular files: no loop devices, no mounts, nothing is written

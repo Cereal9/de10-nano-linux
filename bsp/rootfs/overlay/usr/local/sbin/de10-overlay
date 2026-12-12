@@ -1,4 +1,5 @@
 #!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
 # Apply or remove a device tree overlay from /usr/lib/firmware/overlays/
 # through the configfs interface (kernel patch 0001-of-configfs-overlay).
 #

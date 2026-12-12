@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // lwpio: drive the LEDs and read the switches and buttons of the hw/base
 // FPGA design, through the lightweight HPS-to-FPGA bridge.
 //

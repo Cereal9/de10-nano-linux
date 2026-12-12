@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # de10-nano-linux: build U-Boot, kernel, device tree, Debian rootfs and a
 # flashable SD card image for the Terasic DE10-Nano.
 #

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # On a version tag (v1.2.3): build the image on GitHub's runner with
 # `make release`, sign build provenance for each file, and publish a GitHub
 # Release.

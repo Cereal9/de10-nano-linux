@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Check a freshly built image is safe to publish, then collect it with its
 # package list, build info and checksums. Run by `make release` after it has
 # built the image with default settings and no SSH key.

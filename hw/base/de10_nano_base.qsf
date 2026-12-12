@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Quartus settings for the base design. Pin numbers and I/O standards are
 # from the Terasic DE10-Nano pin tables (FPGA_CLK1_50 PIN_V11, LED[0] PIN_W15,
 # ...), cross-checked against a published DE10-Nano GHRD .qsf.

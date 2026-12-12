@@ -1,7 +1,7 @@
 # de10-nano-linux
 
 [![build](https://github.com/Cereal9/de10-nano-linux/actions/workflows/build.yml/badge.svg)](https://github.com/Cereal9/de10-nano-linux/actions/workflows/build.yml)
-[![license: GPL-3.0](https://img.shields.io/badge/license-GPL--3.0-blue)](LICENSE)
+[![license: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 
 A reproducible Linux platform for the Terasic DE10-Nano (Intel/Altera
 Cyclone V SoC: dual Cortex-A9 plus FPGA), built entirely from mainline
@@ -178,3 +178,12 @@ docs/
 local.mk          your settings, e.g. password (optional, not in git)
 out/, src/        build output and fetched sources (not in git)
 ```
+
+## Licence
+
+GPL-2.0-only, the same as the Linux kernel, so the kernel and U-Boot
+patches can live in the repo under the repo's own licence. Every source
+file carries an `SPDX-License-Identifier` line. Upstream sources fetched
+into `src/` keep their own licences. Quartus Prime Lite, used to build the
+FPGA designs, is Altera's software under Altera's licence and isn't part
+of this repo.

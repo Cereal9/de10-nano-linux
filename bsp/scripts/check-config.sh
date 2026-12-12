@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Verify that every option in a Kconfig fragment survived into the final .config.
 #
 # Usage: check-config.sh <.config> <fragment>...

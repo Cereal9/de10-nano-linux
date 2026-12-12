@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Build a .dtb (board) or .dtbo (overlay) the same way the kernel does:
 # C preprocessor with the kernel's DT include paths, then the kernel's dtc.
 #

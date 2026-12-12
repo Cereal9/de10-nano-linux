@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Runs inside the rootfs chroot (qemu-arm) after packages are installed.
 # Generic setup only. Per-image settings (user, password, hostname,
 # authorized_keys) are applied later by bsp/scripts/build-image.sh, so

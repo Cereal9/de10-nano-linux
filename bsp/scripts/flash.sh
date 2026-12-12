@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Write the SD card image to a removable disk.
 #
 # Usage: flash.sh <device> [image]

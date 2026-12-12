@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Keep the image small: dpkg skips these paths for every package, during the
 # image build and for anything installed later on the board.
 # License texts are kept (/usr/share/doc/*/copyright).

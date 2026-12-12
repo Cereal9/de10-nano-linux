@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # On-board Gigabit Ethernet (stmmac gmac1). The kernel command line sets
 # net.ifnames=0, so the interface is always eth0.
 [Match]

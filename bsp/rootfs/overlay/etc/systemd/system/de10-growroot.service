@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 [Unit]
 Description=Grow root partition and filesystem to fill the SD card
 Documentation=file:///usr/local/sbin/de10-growroot

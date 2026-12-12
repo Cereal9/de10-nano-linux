@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 # Platform Designer system for the base design, built with qsys-script:
 #
 #   qsys-script --script=soc_system.tcl   (writes soc_system.qsys)

@@ -1,3 +1,4 @@
+# SPDX-License-Identifier: GPL-2.0-only
 [Unit]
 Description=Device tree overlay %i (FPGA design and its devices)
 Documentation=file:/usr/local/sbin/de10-overlay

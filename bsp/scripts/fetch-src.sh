@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Fetch a source tree at a pinned tag (shallow clone) and apply local patches.
 #
 # Usage: fetch-src.sh <dest-dir> <repo-url> <tag> <commit> <patch-dir>...

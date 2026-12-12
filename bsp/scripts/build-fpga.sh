@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Build an FPGA design from hw/<name>/ into a .rbf for U-Boot / Linux.
 #
 # Usage: build-fpga.sh <design-dir> <build-dir> <out.rbf>

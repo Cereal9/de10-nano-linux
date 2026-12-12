@@ -1,3 +1,4 @@
+// SPDX-License-Identifier: GPL-2.0-only
 // Top level of the base design: the Platform Designer system (soc_system)
 // wired to the DE10-Nano's 50 MHz clock, LEDs, slide switches, push buttons,
 // and the HPS DDR3 pins.

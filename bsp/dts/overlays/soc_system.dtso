@@ -1,4 +1,4 @@
-// SPDX-License-Identifier: GPL-2.0+
+// SPDX-License-Identifier: GPL-2.0-only
 /*
  * Template FPGA region overlay. Applying it reprograms the FPGA with
  * /lib/firmware/soc_system.rbf, with the bridges disabled while the FPGA is

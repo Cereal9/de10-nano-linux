@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Build the generic Debian armhf root filesystem tree. Runs as root (sudo)
 # from `make rootfs`.
 #

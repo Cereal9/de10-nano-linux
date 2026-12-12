@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Grow the partition holding / to the end of its disk, then grow the ext4
 # filesystem online. Safe to run again: both steps are no-ops once the
 # partition already ends at the end of the disk.

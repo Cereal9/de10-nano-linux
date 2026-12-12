@@ -36,3 +36,7 @@ First public version: a platform others can build on.
 - GitHub Actions: full image build on every push; on a version tag, a
   CI-built release with signed build provenance.
 - `board-test.sh`: read-only self-test of a running board over SSH.
+
+### Licence
+- GPL-2.0-only (was GPL-3.0), matching the kernel and U-Boot that the
+  patches apply to. SPDX identifiers in every source file.

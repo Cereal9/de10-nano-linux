@@ -1,4 +1,5 @@
 #!/usr/bin/env bash
+# SPDX-License-Identifier: GPL-2.0-only
 # Check that the host has what the build needs. Run by `make deps` and before
 # every build target. Errors are fatal; a toolchain version mismatch only warns.
 set -euo pipefail
