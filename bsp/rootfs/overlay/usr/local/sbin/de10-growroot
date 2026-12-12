@@ -1,0 +1,22 @@
+#!/usr/bin/env bash
+# Grow the partition holding / to the end of its disk, then grow the ext4
+# filesystem online. Safe to run again: both steps are no-ops once the
+# partition already ends at the end of the disk.
+# Run once by de10-growroot.service on first boot.
+set -euo pipefail
+
+root_dev=$(findmnt -n -o SOURCE /)           # e.g. /dev/mmcblk0p2
+part=$(basename "$root_dev")
+disk="/dev/$(lsblk -n -o PKNAME "$root_dev")" # e.g. /dev/mmcblk0
+partnum=$(cat "/sys/class/block/$part/partition")
+
+echo "Growing $root_dev (partition $partnum of $disk)"
+
+# ", +" keeps the start and extends the size to the largest available.
+# The kernel can't re-read a table on a disk in use, so tell it about the
+# new size with partx (BLKPG) instead.
+echo ", +" | sfdisk --quiet --no-reread --no-tell-kernel -N "$partnum" "$disk"
+partx --update --nr "$partnum" "$disk"
+resize2fs "$root_dev"
+
+echo "Root filesystem is now $(df -h --output=size / | tail -1 | tr -d ' ')"

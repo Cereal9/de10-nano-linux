@@ -1,0 +1,35 @@
+# Packages installed on top of `debootstrap --variant=minbase`.
+# One per line, comments allowed. Installed with --no-install-recommends.
+
+# Init and device management
+systemd
+systemd-sysv
+udev
+# Needed for hostnamectl/timedatectl/loginctl and logind user sessions
+dbus
+libpam-systemd
+
+# Networking: networkd does DHCP on eth0, resolved applies the DNS servers
+# it learns, timesyncd sets the clock (the board has no RTC, and apt's TLS
+# and package signatures fail with a clock stuck in 1970)
+systemd-resolved
+systemd-timesyncd
+iproute2
+ca-certificates
+
+# Remote access and administration
+openssh-server
+sudo
+
+# Kernel modules
+kmod
+
+# First-boot rootfs grow: sfdisk (fdisk), resize2fs (e2fsprogs)
+fdisk
+e2fsprogs
+
+# Editor
+vim-tiny
+
+# apt is already part of minbase.
+# Not included on purpose (add here if wanted): procps, iputils-ping, less.

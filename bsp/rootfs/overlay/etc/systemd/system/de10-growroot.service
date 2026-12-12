@@ -1,0 +1,18 @@
+[Unit]
+Description=Grow root partition and filesystem to fill the SD card
+Documentation=file:///usr/local/sbin/de10-growroot
+DefaultDependencies=no
+After=systemd-remount-fs.service
+Before=local-fs.target shutdown.target
+Conflicts=shutdown.target
+
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/local/sbin/de10-growroot
+# Runs once: disable after success. On failure it stays enabled and retries
+# at the next boot.
+ExecStartPost=/usr/bin/systemctl --no-reload disable de10-growroot.service
+
+[Install]
+WantedBy=local-fs.target
