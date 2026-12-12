@@ -256,7 +256,9 @@ RELEASE_SET := $(strip $(foreach v,$(RELEASE_FIXED),$(if $(filter-out file undef
 release:
 	@[[ -z '$(RELEASE_SET)' ]] || { echo "release: unset these (defaults only): $(RELEASE_SET)" >&2; exit 1; }
 	@[[ -z "$$(git status --porcelain)" ]] || { git status --short; echo "release: commit or stash the changes above first" >&2; exit 1; }
-	$(MAKE) image DE10_RELEASE=1 AUTHORIZED_KEYS=
+	@# USER_PASSWORD is exported (it holds the default here); unset it so the
+	@# inner make also sees it unset and expires the default password.
+	env -u USER_PASSWORD $(MAKE) image DE10_RELEASE=1 AUTHORIZED_KEYS=
 	CROSS_COMPILE=$(CROSS_COMPILE) $(SCRIPTS)/make-release.sh $(IMAGE) $(ROOTFS_DIR).packages \
 		$(RELEASE_DIR) de10-nano-$$(git describe --tags --always)
 
