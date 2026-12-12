@@ -1,0 +1,220 @@
+# de10-nano-linux: build U-Boot, kernel, device tree, Debian rootfs and a
+# flashable SD card image for the Terasic DE10-Nano.
+#
+#   make deps      install host packages (apt, needs sudo)
+#   make image     build everything -> out/de10-nano.img (+ .img.xz)
+#   make uboot | kernel | dtbs | rootfs
+#   make lint      shellcheck all scripts
+#   make clean     remove build output, keep fetched sources and caches
+#   make distclean remove out/ and src/
+#
+# Settings (command line, environment, or an untracked local.mk):
+#   USER_NAME      login user, member of sudo         (default: de10)
+#   USER_PASSWORD  its password; if not set, "de10nano" is used and must be
+#                  changed at first login
+#   BOARD_HOSTNAME hostname                           (default: de10-nano)
+#   RBF            optional FPGA image copied to the boot partition as
+#                  soc_system.rbf; U-Boot programs it at boot
+#   JOBS           parallel jobs                      (default: nproc)
+
+SHELL := /bin/bash
+.SHELLFLAGS := -euo pipefail -c
+.DEFAULT_GOAL := image
+.DELETE_ON_ERROR:
+# Stages run in order; each sub-build uses -j$(JOBS) internally.
+.NOTPARALLEL:
+
+include versions.env
+-include local.mk
+
+TOP     := $(CURDIR)
+SRC     := $(TOP)/src
+OUT     := $(TOP)/out
+BUILD   := $(OUT)/build
+CACHE   := $(OUT)/cache
+SCRIPTS := $(TOP)/bsp/scripts
+JOBS    ?= $(shell nproc)
+
+USER_NAME      ?= de10
+BOARD_HOSTNAME ?= de10-nano
+RBF            ?=
+ifeq ($(origin USER_PASSWORD),undefined)
+USER_PASSWORD  := de10nano
+PASSWORD_EXPIRE := 1
+else
+PASSWORD_EXPIRE := 0
+endif
+# Passed to recipes through the environment, never on a command line.
+export USER_PASSWORD
+
+# ---------------------------------------------------------------------------
+# Host
+
+DEPS_PKGS := \
+	build-essential git ca-certificates bc bison flex cpio kmod rsync \
+	libssl-dev libgnutls28-dev uuid-dev libncurses-dev \
+	python3 python3-dev python3-setuptools python3-pyelftools swig \
+	gcc-arm-linux-gnueabihf binutils-arm-linux-gnueabihf \
+	debootstrap debian-archive-keyring arch-test qemu-user qemu-user-binfmt \
+	dosfstools mtools e2fsprogs fdisk xz-utils openssl shellcheck
+
+.PHONY: deps check-host
+deps:
+	sudo apt-get update
+	sudo apt-get install -y --no-install-recommends $(DEPS_PKGS)
+	$(SCRIPTS)/check-host.sh
+
+check-host:
+	@$(SCRIPTS)/check-host.sh
+
+# Version files change only when the pinned value changes, so bumping one
+# component in versions.env does not rebuild the others.
+$(BUILD)/%.version: FORCE
+	@mkdir -p $(@D)
+	@echo '$(VERSION_$*)' | cmp -s - $@ || echo '$(VERSION_$*)' > $@
+VERSION_u-boot := $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_DEFCONFIG) $(CROSS_COMPILE) debug=$(UBOOT_DEBUG)
+VERSION_linux  := $(LINUX_REPO) $(LINUX_TAG) $(LINUX_DEFCONFIG) $(CROSS_COMPILE)
+VERSION_debian := $(DEBIAN_SUITE) $(DEBIAN_ARCH) $(DEBIAN_MIRROR)
+
+# ---------------------------------------------------------------------------
+# U-Boot
+
+UBOOT_SRC   := $(SRC)/u-boot
+UBOOT_BUILD := $(BUILD)/u-boot
+UBOOT_FRAGS := bsp/uboot/de10-nano.config
+# UBOOT_DEBUG=1 also applies bsp/uboot/debug-patches/ (verbose SPL output).
+# See docs/building.md.
+UBOOT_DEBUG ?=
+UBOOT_PATCHDIRS := bsp/uboot/patches $(if $(UBOOT_DEBUG),bsp/uboot/debug-patches)
+# LOCALVERSION= keeps the version "2026.10" (no "-dirty" from our patches)
+UBOOT_MAKE  := $(MAKE) -C $(UBOOT_SRC) O=$(UBOOT_BUILD) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=
+
+$(UBOOT_SRC).fetched: $(BUILD)/u-boot.version $(wildcard $(addsuffix /*.patch,$(UBOOT_PATCHDIRS)))
+	$(SCRIPTS)/fetch-src.sh $(UBOOT_SRC) $(UBOOT_REPO) $(UBOOT_TAG) $(UBOOT_PATCHDIRS)
+	@touch $@
+
+$(UBOOT_BUILD)/.config: $(UBOOT_SRC).fetched $(UBOOT_FRAGS)
+	$(UBOOT_MAKE) $(UBOOT_DEFCONFIG)
+	cd $(UBOOT_BUILD) && $(UBOOT_SRC)/scripts/kconfig/merge_config.sh -m .config $(addprefix $(TOP)/,$(UBOOT_FRAGS))
+	$(UBOOT_MAKE) olddefconfig
+	$(SCRIPTS)/check-config.sh $@ $(UBOOT_FRAGS)
+
+.PHONY: uboot
+uboot: check-host $(UBOOT_BUILD)/.config
+	$(UBOOT_MAKE) -j$(JOBS)
+	install -D -m 0644 $(UBOOT_BUILD)/u-boot-with-spl.sfp $(OUT)/u-boot-with-spl.sfp
+
+# ---------------------------------------------------------------------------
+# Kernel
+
+LINUX_SRC   := $(SRC)/linux
+LINUX_BUILD := $(BUILD)/linux
+LINUX_FRAG  := bsp/kernel/de10-nano.config
+MODULES_DIR := $(BUILD)/modules
+# LOCALVERSION= (set but empty) stops the kernel appending "+" to the
+# release string because the tree carries patches.
+LINUX_MAKE  := $(MAKE) -C $(LINUX_SRC) O=$(LINUX_BUILD) ARCH=arm CROSS_COMPILE=$(CROSS_COMPILE) LOCALVERSION=
+
+$(LINUX_SRC).fetched: $(BUILD)/linux.version $(wildcard bsp/kernel/patches/*.patch)
+	$(SCRIPTS)/fetch-src.sh $(LINUX_SRC) $(LINUX_REPO) $(LINUX_TAG) bsp/kernel/patches
+	@touch $@
+
+$(LINUX_BUILD)/.config: $(LINUX_SRC).fetched $(LINUX_FRAG)
+	$(LINUX_MAKE) $(LINUX_DEFCONFIG)
+	cd $(LINUX_BUILD) && $(LINUX_SRC)/scripts/kconfig/merge_config.sh -m .config $(TOP)/$(LINUX_FRAG)
+	$(LINUX_MAKE) olddefconfig
+	$(SCRIPTS)/check-config.sh $@ $(LINUX_FRAG)
+
+.PHONY: kernel
+kernel: check-host $(LINUX_BUILD)/.config
+	$(LINUX_MAKE) -j$(JOBS) zImage modules
+	rm -rf $(MODULES_DIR)
+	$(LINUX_MAKE) INSTALL_MOD_PATH=$(MODULES_DIR) INSTALL_MOD_STRIP=1 modules_install
+	install -D -m 0644 $(LINUX_BUILD)/arch/arm/boot/zImage $(OUT)/zImage
+	$(LINUX_MAKE) -s --no-print-directory kernelrelease > $(OUT)/kernel.release
+
+# ---------------------------------------------------------------------------
+# Device tree (built against the kernel tree's includes and dtc)
+
+DTS_BOARD  := bsp/dts/socfpga_cyclone5_de10nano-bsp.dts
+DTB        := $(OUT)/socfpga_cyclone5_de10nano.dtb
+OVERLAYS   := $(patsubst bsp/dts/overlays/%.dtso,$(OUT)/overlays/%.dtbo,$(wildcard bsp/dts/overlays/*.dtso))
+DTC        := $(LINUX_BUILD)/scripts/dtc/dtc
+
+$(DTC): $(LINUX_BUILD)/.config
+	$(LINUX_MAKE) scripts_dtc
+
+$(DTB): $(DTS_BOARD) $(DTC) $(LINUX_SRC).fetched $(SCRIPTS)/build-dtb.sh
+	$(SCRIPTS)/build-dtb.sh $(LINUX_SRC) $(DTC) $< $@
+
+$(OUT)/overlays/%.dtbo: bsp/dts/overlays/%.dtso $(DTC) $(LINUX_SRC).fetched $(SCRIPTS)/build-dtb.sh
+	$(SCRIPTS)/build-dtb.sh $(LINUX_SRC) $(DTC) $< $@
+
+.PHONY: dtbs
+dtbs: check-host $(DTB) $(OVERLAYS)
+
+# ---------------------------------------------------------------------------
+# Root filesystem (generic; per-image settings are applied by build-image.sh)
+
+ROOTFS_DIR    := $(BUILD)/rootfs
+OVERLAY_FILES := $(shell find bsp/rootfs/overlay \( -type f -o -type l \) ! -path 'bsp/rootfs/overlay/authorized_keys' | sort)
+ROOTFS_INPUTS := bsp/rootfs/packages.txt bsp/rootfs/setup.sh \
+	$(SCRIPTS)/build-rootfs.sh $(BUILD)/debian.version $(BUILD)/overlay.list \
+	$(OVERLAY_FILES)
+
+# Changes when a file is added to or removed from the overlay (a removed file
+# can't trigger a rebuild through its own timestamp).
+$(BUILD)/overlay.list: FORCE
+	@mkdir -p $(@D)
+	@echo '$(OVERLAY_FILES)' | cmp -s - $@ || echo '$(OVERLAY_FILES)' > $@
+
+$(BUILD)/rootfs.stamp: $(ROOTFS_INPUTS)
+	@mkdir -p $(CACHE)
+	sudo env ROOTFS_DIR=$(ROOTFS_DIR) CACHE_DIR=$(CACHE) \
+		$(SCRIPTS)/build-rootfs.sh
+	@touch $@
+
+.PHONY: rootfs
+rootfs: check-host $(BUILD)/rootfs.stamp
+
+# ---------------------------------------------------------------------------
+# SD card image
+
+IMAGE := $(OUT)/de10-nano.img
+
+.PHONY: image
+image: uboot kernel dtbs rootfs
+	@umask 077 && printf '%s\n' "$$USER_PASSWORD" | openssl passwd -6 -stdin > $(BUILD)/password.hash
+	sudo env ROOTFS_DIR=$(ROOTFS_DIR) STAGE_DIR=$(BUILD)/stage OUT_DIR=$(OUT) \
+		IMAGE=$(IMAGE) MODULES_DIR=$(MODULES_DIR) \
+		ZIMAGE=$(OUT)/zImage DTB=$(DTB) OVERLAYS_DIR=$(OUT)/overlays \
+		UBOOT_SFP=$(OUT)/u-boot-with-spl.sfp RBF='$(abspath $(RBF))' \
+		USER_NAME='$(USER_NAME)' PASSWORD_HASH_FILE=$(BUILD)/password.hash \
+		PASSWORD_EXPIRE=$(PASSWORD_EXPIRE) BOARD_HOSTNAME='$(BOARD_HOSTNAME)' \
+		AUTHORIZED_KEYS=$(TOP)/bsp/rootfs/overlay/authorized_keys \
+		$(SCRIPTS)/build-image.sh
+	@rm -f $(BUILD)/password.hash
+
+# ---------------------------------------------------------------------------
+# Housekeeping
+
+.PHONY: lint clean distclean FORCE
+lint:
+	shellcheck -x $(SCRIPTS)/*.sh bsp/rootfs/setup.sh \
+		$$(find bsp/rootfs/overlay -type f -path '*/sbin/*')
+
+# The rootfs and stage trees are root-owned; refuse to delete them if anything
+# is still mounted inside (an interrupted chroot build).
+clean:
+	@if findmnt -rno TARGET | grep -q '^$(BUILD)/'; then \
+		echo "clean: mounts still active under $(BUILD); unmount them first" >&2; exit 1; fi
+	@if [[ -e $(ROOTFS_DIR) || -e $(BUILD)/stage ]]; then sudo rm -rf $(ROOTFS_DIR) $(BUILD)/stage; fi
+	rm -rf $(BUILD) $(OUT)/overlays
+	rm -f $(OUT)/zImage $(OUT)/kernel.release $(OUT)/*.dtb $(OUT)/u-boot-with-spl.sfp \
+		$(IMAGE) $(IMAGE).xz
+
+distclean: clean
+	@if [[ -e $(CACHE) ]]; then sudo rm -rf $(CACHE); fi
+	rm -rf $(OUT) $(SRC)
+
+FORCE:

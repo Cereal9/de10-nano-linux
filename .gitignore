@@ -1,0 +1,12 @@
+# Build output and fetched sources
+/out/
+/src/
+
+# Per-user secrets: never commit
+/bsp/rootfs/overlay/authorized_keys
+/local.mk
+
+# Editor/OS noise
+*.swp
+*~
+.DS_Store
