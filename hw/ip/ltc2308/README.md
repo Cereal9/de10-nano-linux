@@ -47,6 +47,36 @@ both in `hw/ip/common/rtl/`.
                          └──publish──> hold_reg ──> sample, sample_ch, valid
 ```
 
+### Figure 1: RTL Viewer
+
+![Quartus RTL Viewer of ltc2308_ctrl: the six blocks and their wiring](doc/rtl-viewer.png)
+
+Quartus's drawing of `ltc2308_ctrl.v` after synthesis
+(`make hdl-view BLOCK=ltc2308_ctrl`, then Tools > Netlist Viewers > RTL
+Viewer). Each green box is one instance from the table above, and thick
+lines are buses. `hold_reg` stores `{ch_conv, data}` as one 15-bit word;
+the taps `11:0` and `14:12` split it back into `sample` and `sample_ch`.
+
+### Figure 2: State Machine Viewer
+
+![Quartus State Machine Viewer of ltc2308_fsm: five states and transition table](doc/state-machine.png)
+
+The sequencer's states, as Quartus extracted them from `ltc2308_fsm.v`
+(Tools > Netlist Viewers > State Machine Viewer):
+
+```
+IDLE ──tick──> CONVST ──cnt = 2──> CONV ──cnt = 82──> SHIFT ──12 SCK pulses──> DONE ──> IDLE
+```
+
+- The loop on each state means "stay here this clock", for example while
+  `cnt` counts.
+- The arcs back to IDLE are reset: every state returns to IDLE while
+  `rst_n` is low.
+- The table writes each condition as bits of `cnt`. Row 5,
+  `CONVST → CONV`, is `cnt = 0000 0010` = 2 (`CONVST_CYCLES`: 40 ns of
+  CONVST high). Row 2, `CONV → SHIFT`, is `cnt = 0101 0010` = 82
+  (`CONV_CYCLES`: the 1.6 µs maximum tCONV plus 2 cycles of margin).
+
 ## Procedure
 
 | Step | Command |
@@ -54,7 +84,7 @@ both in `hw/ip/common/rtl/`.
 | Run every testbench | `make sim` |
 | Waveform of one testbench (layout preloaded) | `make wave TB=tb_sipo_reg` |
 | Lint | `make hdl-lint` |
-| RTL / State Machine Viewer of one block | `make hdl-view TOP=sipo_reg` |
+| RTL / State Machine Viewer of one block | `make hdl-view BLOCK=sipo_reg` |
 
 Testbenches: `tb_tick_gen`, `tb_sck_gen`, `tb_sipo_reg`, `tb_piso_reg`,
 `tb_hold_reg`, `tb_reset_sync`, `tb_bar_graph` (in `hw/ip/common/tb/`),

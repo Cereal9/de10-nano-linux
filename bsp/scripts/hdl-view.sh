@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # SPDX-License-Identifier: GPL-2.0-only
 # Synthesize one HDL block on its own in Quartus, to look at it in the RTL
-# Viewer / State Machine Viewer. Run by `make hdl-view TOP=<module>`.
+# Viewer / State Machine Viewer. Run by `make hdl-view BLOCK=<module>`.
 #
 #   hdl-view.sh BUILD_DIR TOP [--gui]
 #

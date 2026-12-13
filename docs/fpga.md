@@ -73,7 +73,7 @@ make deps-hdl      # apt install iverilog gtkwave verilator (once)
 make sim           # run every testbench, PASS/FAIL per testbench
 make wave TB=tb_tick_gen   # open that testbench's waveform in GTKWave
 make hdl-lint      # Verilator lint of the synthesizable Verilog
-make hdl-view TOP=sipo_reg   # synthesize one block, open it in Quartus
+make hdl-view BLOCK=sipo_reg   # synthesize one block, open it in Quartus
 ```
 
 Reusable blocks live in `hw/ip/<ip>/`: `rtl/` for the Verilog that gets

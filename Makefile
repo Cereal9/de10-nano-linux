@@ -10,7 +10,7 @@
 #   make sim       run the HDL testbenches in hw/ip/*/tb/ (Icarus Verilog)
 #   make wave TB=<name>  open a testbench's waveform in GTKWave
 #   make hdl-lint  Verilator lint of hw/ip/*/rtl/
-#   make hdl-view TOP=<module>  synthesize one block and open it in Quartus
+#   make hdl-view BLOCK=<module>  synthesize one block and open it in Quartus
 #   make deps-hdl  install the simulation tools (apt, needs sudo)
 #   make release   image safe to publish -> out/release/ (see docs/building.md)
 #   make check-lock  compare the built rootfs with bsp/rootfs/packages.lock
@@ -333,8 +333,8 @@ hdl-lint:
 
 # Throwaway Quartus project per block, in out/build/hdl-view/<module>/.
 hdl-view:
-	@[[ -n "$(TOP)" ]] || { echo "usage: make hdl-view TOP=<module, e.g. sipo_reg>" >&2; exit 1; }
-	$(SCRIPTS)/hdl-view.sh $(BUILD)/hdl-view $(TOP) --gui
+	@[[ -n "$(BLOCK)" ]] || { echo "usage: make hdl-view BLOCK=<module, e.g. sipo_reg>" >&2; exit 1; }
+	$(SCRIPTS)/hdl-view.sh $(BUILD)/hdl-view $(BLOCK) --gui
 
 # ---------------------------------------------------------------------------
 # Housekeeping
