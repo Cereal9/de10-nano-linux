@@ -169,3 +169,36 @@ FPGA, bridges and all 8 LEDs.
 **Lesson.** An offline merge proves the references resolve, not that the
 kernel will accept the overlay. The board is the test.
 
+
+## 9. Smoke from the ADC header
+
+**Symptom.** While wiring the 10 kΩ pot to the ADC header (J15) with the
+board powered, connecting the GND and ADC wires produced smoke. The board
+was unplugged at once.
+
+**Investigation.** The cause wasn't confirmed. The most likely one is a
+wire on the wrong pin: J15 lies sideways on the board (2 rows of 5), but
+the manual's Figure 3-22 draws it upright, and pin 1 (5 V) and pin 10
+(GND) sit at opposite corners. Reading the upright drawing onto the
+sideways header can put a wire across 5 V and GND. Figure 5-4 and the
+silkscreen ("1 ▼" top right, "10" bottom left) show the real orientation.
+Before going further:
+- The pot was tested on a separate board (an STM32 Nucleo-L432KC ADC) and
+  read correctly, so it wasn't damaged.
+- With the board powered and nothing on J15, pin 1 to pin 10 read 5 V,
+  so the 5 V rail wasn't shorted or damaged.
+
+**Fix.** `docs/pot-wiring.svg` now draws J15 as it sits on the board, and
+`docs/adc-bringup.md` brings the pot up in stages:
+1. GND and wiper only, so no supply is connected.
+2. 5 V through a 2.2 kΩ resistor at the header end, so a wire on the
+   wrong pin draws at most 2.3 mA.
+
+Each stage is checked with a meter, power off, before power goes on: pin 1
+to pin 10 read 12.2 kΩ (2.2 kΩ + 10 kΩ), not a short. The `hw/adc` LED bar
+then followed the pot, which shows the ADC input survived.
+
+**Lesson.** Wire with the power off, find pin 1 on the board rather than
+in a drawing, and measure the resistance between the supply pins before
+power goes on. A series resistor in the supply wire costs nothing here,
+because the ADC reads only up to 4.096 V anyway.

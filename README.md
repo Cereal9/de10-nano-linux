@@ -155,10 +155,15 @@ the buttons as input events in `evtest`, and the raw registers with
   bridge, loaded from Linux with mainline drivers
 - [ ] **Custom peripheral and driver** (next): an FPGA block with
   registers and an interrupt, its device tree binding, a Linux platform
-  driver and a userspace tool
+  driver and a userspace tool. In progress: the LTC2308 ADC controller
+  runs on the board (`hw/adc`, LED bar graph); see
+  [milestone-b.md](docs/milestone-b.md)
 - [ ] **FPGA to memory data path**: stream data from the fabric into DDR
   with DMA
 - [ ] Send the U-Boot fix upstream
+
+Where these lead: [end-goals.md](docs/end-goals.md) (live data
+acquisition, an FPGA accelerator, HDMI output).
 
 ## Docs
 
@@ -171,7 +176,14 @@ the buttons as input events in `evtest`, and the raw registers with
   releases, board self-test
 - [flashing.md](docs/flashing.md): writing the card, first boot
 - [boot-flow.md](docs/boot-flow.md): boot ROM to login, SD layout
-- [fpga.md](docs/fpga.md): Quartus, building and loading FPGA designs
+- [fpga.md](docs/fpga.md): Quartus, building and loading FPGA designs,
+  HDL simulation
+- [milestone-b.md](docs/milestone-b.md): ADC controller and driver plan,
+  with status
+- [adc-bringup.md](docs/adc-bringup.md): wiring the pot to the ADC header
+  safely, with meter checks, and the board test
+- [end-goals.md](docs/end-goals.md): three finished systems the roadmap
+  could build toward, and the datasheets each one needs
 - [debugging-notes.md](docs/debugging-notes.md): problems hit during
   bring-up, and how each was found and fixed
 
