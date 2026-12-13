@@ -6,7 +6,9 @@
 #
 # The design directory holds soc_system.tcl (Platform Designer script),
 # <top>.v, <top>.qsf and <top>.sdc, where <top> is the directory's single .qsf.
-# Sources are copied to <build-dir>, so nothing generated lands in hw/.
+# Sources are copied to <build-dir>, so nothing generated lands in hw/. The
+# shared IP in hw/ip/<ip>/rtl/ is copied to <build-dir>/ip/<ip>/rtl/, where the
+# .qsf can list it (VERILOG_FILE ip/common/rtl/tick_gen.v).
 #
 # Environment:
 #   QUARTUS_ROOTDIR   Quartus install (the directory holding bin/quartus_sh)
@@ -14,6 +16,7 @@
 #                     MSEL switches (SW10), or the FPGA rejects the image.
 set -euo pipefail
 
+repo=$(cd "$(dirname "$0")/../.." && pwd)
 die() { echo "fpga: $*" >&2; exit 1; }
 log() { echo ">> $*"; }
 
@@ -41,6 +44,12 @@ cd "$build"
 # Fresh copy of the sources; generated files (soc_system/, db/, output_files/)
 # stay between runs. qsys-generate is cheap, and Quartus decides what to redo.
 cp "$design"/* .
+rm -rf ip
+for rtl in "$repo"/hw/ip/*/rtl; do
+	ipname=$(basename "$(dirname "$rtl")")
+	mkdir -p "ip/$ipname"
+	cp -r "$rtl" "ip/$ipname/"
+done
 
 log "Platform Designer: soc_system.tcl -> soc_system.qsys"
 "$qsys/qsys-script" --script=soc_system.tcl >qsys-script.log 2>&1 ||

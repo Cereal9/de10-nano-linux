@@ -1,0 +1,128 @@
+// SPDX-License-Identifier: GPL-2.0-only
+/*
+ * Device tree overlay for hw/adc (same devices as hw/base). Applying it:
+ *
+ *   1. programs the FPGA with /lib/firmware/adc.rbf (bridges are disabled
+ *      while it loads and enabled afterwards), then
+ *   2. adds the design's peripherals as normal Linux devices:
+ *      - LED[7:0]  -> /sys/class/leds/de10:green:led0..7 (LED0: heartbeat)
+ *      - KEY[1:0]  -> input device "de10-keys" (KEY_PROG1, KEY_PROG2)
+ *      - SW[3:0]   -> GPIO lines "SW0".."SW3" (sudo gpioget, gpiomon)
+ *
+ * The ADC itself has no Linux device yet (milestone B steps 4-6): with SW0
+ * up the LEDs show ADC_IN0 straight from the FPGA, whatever Linux writes.
+ *
+ * The drivers are mainline: gpio-altera for the PIO blocks, leds-gpio and
+ * gpio-keys-polled on top. No custom kernel code and no /dev/mem.
+ *
+ *   sudo de10-overlay apply adc      # or: systemctl enable --now de10-overlay@adc
+ *   sudo de10-overlay remove adc
+ *
+ * Addresses follow hw/adc/soc_system.tcl: PIOs at 0x00, 0x10, 0x20 on the
+ * lightweight HPS-to-FPGA bridge (0xFF200000). The keys are polled because
+ * the PIOs have no interrupt line in this design.
+ */
+
+/dts-v1/;
+/plugin/;
+
+#include <dt-bindings/gpio/gpio.h>
+#include <dt-bindings/input/input.h>
+
+&{/soc/base_fpga_region} {
+	/*
+	 * Same cell sizes as the region in socfpga.dtsi: the kernel refuses an
+	 * overlay that changes #address-cells or #size-cells. Children use
+	 * physical addresses; ranges limits them to the two bridge windows.
+	 */
+	#address-cells = <1>;
+	#size-cells = <1>;
+	ranges = <0xc0000000 0xc0000000 0x3c000000>,	/* HPS-to-FPGA */
+		 <0xff200000 0xff200000 0x00200000>;	/* lightweight */
+
+	firmware-name = "adc.rbf";
+	fpga-bridges = <&fpga_bridge0>, <&fpga_bridge1>, <&fpga_bridge2>;
+
+	led_pio: gpio@ff200000 {
+		compatible = "altr,pio-1.0";
+		reg = <0xff200000 0x10>;
+		altr,ngpio = <8>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names = "LED0", "LED1", "LED2", "LED3",
+				  "LED4", "LED5", "LED6", "LED7";
+	};
+
+	sw_pio: gpio@ff200010 {
+		compatible = "altr,pio-1.0";
+		reg = <0xff200010 0x10>;
+		altr,ngpio = <4>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names = "SW0", "SW1", "SW2", "SW3";
+	};
+
+	key_pio: gpio@ff200020 {
+		compatible = "altr,pio-1.0";
+		reg = <0xff200020 0x10>;
+		altr,ngpio = <2>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names = "KEY0", "KEY1";
+	};
+
+	leds {
+		compatible = "gpio-leds";
+
+		led-0 {
+			label = "de10:green:led0";
+			gpios = <&led_pio 0 GPIO_ACTIVE_HIGH>;
+			linux,default-trigger = "heartbeat";
+		};
+		led-1 {
+			label = "de10:green:led1";
+			gpios = <&led_pio 1 GPIO_ACTIVE_HIGH>;
+		};
+		led-2 {
+			label = "de10:green:led2";
+			gpios = <&led_pio 2 GPIO_ACTIVE_HIGH>;
+		};
+		led-3 {
+			label = "de10:green:led3";
+			gpios = <&led_pio 3 GPIO_ACTIVE_HIGH>;
+		};
+		led-4 {
+			label = "de10:green:led4";
+			gpios = <&led_pio 4 GPIO_ACTIVE_HIGH>;
+		};
+		led-5 {
+			label = "de10:green:led5";
+			gpios = <&led_pio 5 GPIO_ACTIVE_HIGH>;
+		};
+		led-6 {
+			label = "de10:green:led6";
+			gpios = <&led_pio 6 GPIO_ACTIVE_HIGH>;
+		};
+		led-7 {
+			label = "de10:green:led7";
+			gpios = <&led_pio 7 GPIO_ACTIVE_HIGH>;
+		};
+	};
+
+	keys {
+		compatible = "gpio-keys-polled";
+		label = "de10-keys";
+		poll-interval = <20>;
+
+		key-0 {
+			label = "KEY0";
+			gpios = <&key_pio 0 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PROG1>;
+		};
+		key-1 {
+			label = "KEY1";
+			gpios = <&key_pio 1 GPIO_ACTIVE_LOW>;
+			linux,code = <KEY_PROG2>;
+		};
+	};
+};

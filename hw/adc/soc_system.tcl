@@ -1,0 +1,120 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Platform Designer system for the adc design (same as hw/base), built with
+# qsys-script:
+#
+#   qsys-script --script=soc_system.tcl   (writes soc_system.qsys)
+#
+# HPS with only the lightweight HPS-to-FPGA bridge (Linux sees it at
+# 0xFF200000), and three PIOs behind it:
+#
+#   0xFF200000  led_pio  8 outputs  -> LED[7:0]
+#   0xFF200010  sw_pio   4 inputs   <- SW[3:0]
+#   0xFF200020  key_pio  2 inputs   <- KEY[1:0] (low when pressed)
+#
+# The HPS memory settings describe the board's DDR3 (two 8-bit x 4 Gbit chips
+# behind a 32-bit interface, 400 MHz, CL 7). They match the register values in
+# U-Boot's board/terasic/de10-nano/qts/sdram_config.h, which is what actually
+# programs the controller at boot: U-Boot's handoff files, not this design,
+# set up DDR, clocks and HPS pin mux. That's also why every HPS peripheral is
+# left "Unused" here.
+
+package require -exact qsys 18.0
+
+create_system soc_system
+set_project_property DEVICE_FAMILY {Cyclone V}
+set_project_property DEVICE {5CSEBA6U23I7}
+
+# --- Clock: FPGA_CLK1_50 ----------------------------------------------------
+add_instance clk_0 clock_source
+set_instance_parameter_value clk_0 clockFrequency 50000000.0
+set_instance_parameter_value clk_0 clockFrequencyKnown true
+set_instance_parameter_value clk_0 resetSynchronousEdges NONE
+
+# --- HPS ----------------------------------------------------------------------
+add_instance hps_0 altera_hps
+
+# Bridges: lightweight HPS-to-FPGA only. No HPS-to-FPGA or FPGA-to-HPS bridge,
+# no FPGA-to-SDRAM ports.
+set_instance_parameter_value hps_0 LWH2F_Enable true
+set_instance_parameter_value hps_0 S2F_Width 0
+set_instance_parameter_value hps_0 F2S_Width 0
+set_instance_parameter_value hps_0 F2SDRAM_Type {}
+set_instance_parameter_value hps_0 F2SDRAM_Width {}
+set_instance_parameter_value hps_0 F2SINTERRUPT_Enable false
+set_instance_parameter_value hps_0 MPU_EVENTS_Enable false
+
+# DDR3 (see sdram_config.h: ROWBITS 15, COLBITS 10, BANKBITS 3, IFWIDTH 32,
+# DEVWIDTH 8, TCL/TCWL 7; SDR PLL 25 MHz * 32 / 2 = 400 MHz).
+set_instance_parameter_value hps_0 MEM_VENDOR Other
+set_instance_parameter_value hps_0 MEM_FORMAT DISCRETE
+set_instance_parameter_value hps_0 MEM_VOLTAGE {1.5V DDR3}
+set_instance_parameter_value hps_0 RATE Full
+set_instance_parameter_value hps_0 SPEED_GRADE 7
+set_instance_parameter_value hps_0 REF_CLK_FREQ 25.0
+set_instance_parameter_value hps_0 MEM_CLK_FREQ 400.0
+set_instance_parameter_value hps_0 MEM_CLK_FREQ_MAX 800.0
+set_instance_parameter_value hps_0 MEM_DQ_WIDTH 32
+set_instance_parameter_value hps_0 MEM_DQ_PER_DQS 8
+set_instance_parameter_value hps_0 MEM_ROW_ADDR_WIDTH 15
+set_instance_parameter_value hps_0 MEM_COL_ADDR_WIDTH 10
+set_instance_parameter_value hps_0 MEM_BANKADDR_WIDTH 3
+set_instance_parameter_value hps_0 MEM_CS_WIDTH 1
+set_instance_parameter_value hps_0 MEM_CK_WIDTH 1
+set_instance_parameter_value hps_0 MEM_CLK_EN_WIDTH 1
+set_instance_parameter_value hps_0 MEM_IF_DM_PINS_EN true
+set_instance_parameter_value hps_0 MEM_IF_DQSN_EN true
+set_instance_parameter_value hps_0 MEM_TCL 7
+set_instance_parameter_value hps_0 MEM_WTCL 7
+set_instance_parameter_value hps_0 MEM_DRV_STR RZQ/6
+set_instance_parameter_value hps_0 MEM_RTT_NOM RZQ/6
+set_instance_parameter_value hps_0 MEM_TINIT_US 500
+set_instance_parameter_value hps_0 MEM_TMRD_CK 4
+set_instance_parameter_value hps_0 MEM_TRAS_NS 35.0
+set_instance_parameter_value hps_0 MEM_TRCD_NS 13.75
+set_instance_parameter_value hps_0 MEM_TRP_NS 13.75
+set_instance_parameter_value hps_0 MEM_TREFI_US 7.8
+set_instance_parameter_value hps_0 MEM_TRFC_NS 300.0
+set_instance_parameter_value hps_0 MEM_TWR_NS 15.0
+set_instance_parameter_value hps_0 MEM_TWTR 4
+set_instance_parameter_value hps_0 MEM_TFAW_NS 37.5
+set_instance_parameter_value hps_0 MEM_TRRD_NS 7.5
+set_instance_parameter_value hps_0 MEM_TRTP_NS 7.5
+
+# --- PIOs ---------------------------------------------------------------------
+proc add_pio {name width direction} {
+	add_instance $name altera_avalon_pio
+	set_instance_parameter_value $name width $width
+	set_instance_parameter_value $name direction $direction
+	set_instance_parameter_value $name resetValue 0
+}
+add_pio led_pio 8 Output
+add_pio sw_pio  4 Input
+add_pio key_pio 2 Input
+
+# --- Clocks and resets ---------------------------------------------------------
+foreach m {hps_0.h2f_lw_axi_clock led_pio.clk sw_pio.clk key_pio.clk} {
+	add_connection clk_0.clk $m
+}
+foreach r {led_pio.reset sw_pio.reset key_pio.reset} {
+	add_connection clk_0.clk_reset $r
+	add_connection hps_0.h2f_reset $r
+}
+
+# --- Address map behind the lightweight bridge ---------------------------------
+proc map {slave base} {
+	add_connection hps_0.h2f_lw_axi_master $slave
+	set_connection_parameter_value hps_0.h2f_lw_axi_master/$slave baseAddress $base
+}
+map led_pio.s1 0x0000
+map sw_pio.s1  0x0010
+map key_pio.s1 0x0020
+
+# --- Exported conduits -----------------------------------------------------------
+set_interface_property clk EXPORT_OF clk_0.clk_in
+set_interface_property reset EXPORT_OF clk_0.clk_in_reset
+set_interface_property memory EXPORT_OF hps_0.memory
+set_interface_property led EXPORT_OF led_pio.external_connection
+set_interface_property sw EXPORT_OF sw_pio.external_connection
+set_interface_property key EXPORT_OF key_pio.external_connection
+
+save_system soc_system.qsys

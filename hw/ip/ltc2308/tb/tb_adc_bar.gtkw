@@ -1,0 +1,33 @@
+[*] GTKWave save file: opened by make wave TB=tb_adc_bar.
+[*] Whole knob sweep 0 -> 5 V -> 0: sample (as an analog trace) and the LED bar.
+[timestart] 0
+[size] 1400 700
+[pos] -1 -1
+*-19.642062 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-Pot voltage seen by the ADC
+@8420
+tb_adc_bar.sample[11:0]
+@24
+tb_adc_bar.sample[11:0]
+@200
+-LEDs
+@28
+tb_adc_bar.led[7:0]
+@200
+-ADC pins
+@28
+tb_adc_bar.convst
+@28
+tb_adc_bar.sck
+@28
+tb_adc_bar.sdi
+@28
+tb_adc_bar.sdo
+@200
+-Reset
+@28
+tb_adc_bar.rst_n

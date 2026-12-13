@@ -1,0 +1,62 @@
+[*] GTKWave save file: opened by make wave TB=tb_ltc2308_ctrl.
+[*] First frame that publishes a sample (valid at 7.07 us). Signals grouped by block.
+[timestart] 4200000
+[size] 1400 700
+[pos] -1 -1
+*-11.413243 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-tick_gen
+@28
+tb_ltc2308_ctrl.clk
+@28
+tb_ltc2308_ctrl.dut.tick
+@200
+-ltc2308_fsm
+@2024
+^1 hw/ip/ltc2308/tb/ltc2308_ctrl_state.txt
+tb_ltc2308_ctrl.dut.u_fsm.state[2:0]
+@24
+tb_ltc2308_ctrl.dut.u_fsm.cnt[7:0]
+@24
+tb_ltc2308_ctrl.dut.u_fsm.bit_cnt[3:0]
+@200
+-sck_gen
+@28
+tb_ltc2308_ctrl.dut.sck_run
+@28
+tb_ltc2308_ctrl.dut.sck_rise
+@28
+tb_ltc2308_ctrl.dut.sck_fall
+@200
+-ADC pins
+@28
+tb_ltc2308_ctrl.convst
+@28
+tb_ltc2308_ctrl.sck
+@28
+tb_ltc2308_ctrl.sdi
+@28
+tb_ltc2308_ctrl.sdo
+@200
+-piso_reg (SDI)
+@28
+tb_ltc2308_ctrl.dut.word_load
+@28
+tb_ltc2308_ctrl.dut.u_sdi.q[5:0]
+@200
+-sipo_reg (SDO)
+@22
+tb_ltc2308_ctrl.dut.sdo_data[11:0]
+@200
+-hold_reg (output)
+@28
+tb_ltc2308_ctrl.dut.publish
+@28
+tb_ltc2308_ctrl.valid
+@24
+tb_ltc2308_ctrl.sample[11:0]
+@24
+tb_ltc2308_ctrl.sample_ch[2:0]
