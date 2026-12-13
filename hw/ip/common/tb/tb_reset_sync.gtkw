@@ -1,0 +1,23 @@
+[*] GTKWave save file: opened by make wave TB=tb_reset_sync.
+[*] Power-up release after 3 clocks, then an asynchronous reset pulse.
+[timestart] 0
+[size] 1400 700
+[pos] -1 -1
+*-7.506353 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-Inputs
+@28
+tb_reset_sync.clk
+@28
+tb_reset_sync.arst_n
+@200
+-Inside
+@28
+tb_reset_sync.dut.sync[2:0]
+@200
+-Output
+@28
+tb_reset_sync.rst_n

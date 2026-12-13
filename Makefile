@@ -7,6 +7,11 @@
 #   make uboot | kernel | dtbs | rootfs
 #   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
 #   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
+#   make sim       run the HDL testbenches in hw/ip/*/tb/ (Icarus Verilog)
+#   make wave TB=<name>  open a testbench's waveform in GTKWave
+#   make hdl-lint  Verilator lint of hw/ip/*/rtl/
+#   make hdl-view TOP=<module>  synthesize one block and open it in Quartus
+#   make deps-hdl  install the simulation tools (apt, needs sudo)
 #   make release   image safe to publish -> out/release/ (see docs/building.md)
 #   make check-lock  compare the built rootfs with bsp/rootfs/packages.lock
 #   make lock      update packages.lock from the built rootfs
@@ -232,7 +237,7 @@ FPGA_RBF        := $(OUT)/fpga/$(FPGA_DESIGN).rbf
 .PHONY: fpga
 fpga: $(FPGA_RBF)
 
-$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/*) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
+$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/* hw/ip/*/rtl/*.v) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
 	QUARTUS_ROOTDIR=$(QUARTUS_ROOTDIR) RBF_COMPRESS=$(RBF_COMPRESS) \
 		$(SCRIPTS)/build-fpga.sh hw/$(FPGA_DESIGN) $(BUILD)/fpga/$(FPGA_DESIGN) $@
 
@@ -290,6 +295,46 @@ release:
 	$(MAKE) -s check-lock
 	CROSS_COMPILE=$(CROSS_COMPILE) $(SCRIPTS)/make-release.sh $(IMAGE) $(ROOTFS_DIR).packages \
 		$(RELEASE_DIR) de10-nano-$$(git describe --tags --always)
+
+# ---------------------------------------------------------------------------
+# HDL simulation and lint (Icarus Verilog, GTKWave, Verilator; no Quartus).
+# Shared IP lives in hw/ip/<ip>/: rtl/ for synthesizable Verilog, tb/ for
+# testbenches (tb_*.v) and simulation-only models; hw/ip/common/ holds the
+# small building blocks the others reuse. See docs/fpga.md.
+
+SIM_BUILD := $(BUILD)/sim
+SIM_TBS   := $(sort $(wildcard hw/ip/*/tb/tb_*.v))
+HDL_RTL   := $(sort $(wildcard hw/ip/*/rtl/*.v))
+HDL_PKGS  := iverilog gtkwave verilator
+
+.PHONY: deps-hdl sim wave hdl-lint hdl-view
+deps-hdl:
+	sudo apt-get install -y --no-install-recommends $(HDL_PKGS)
+
+sim:
+	$(SCRIPTS)/run-sim.sh $(SIM_BUILD) $(SIM_TBS)
+
+wave:
+	@[[ -n "$(TB)" ]] || { echo "usage: make wave TB=<testbench, e.g. tb_tick_gen>" >&2; exit 1; }
+	@[[ -f $(SIM_BUILD)/$(TB).vcd ]] || { echo "no $(SIM_BUILD)/$(TB).vcd: run make sim first" >&2; exit 1; }
+	@gtkw=$$(ls hw/ip/*/tb/$(TB).gtkw 2>/dev/null | head -1); \
+	echo "gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw"; \
+	gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw >/dev/null 2>&1 &
+
+# Each file is linted as a top module; -y finds the modules it instantiates
+# in the same rtl/ directory or in hw/ip/common/rtl.
+hdl-lint:
+	@command -v verilator >/dev/null || { echo "missing 'verilator' (run: make deps-hdl)" >&2; exit 1; }
+	@if [[ -z "$(HDL_RTL)" ]]; then echo "hdl-lint: no files in hw/ip/*/rtl/ yet"; fi
+	@for f in $(HDL_RTL); do \
+		echo "verilator --lint-only -Wall $$f"; \
+		verilator --lint-only -Wall -y "$$(dirname "$$f")" -y hw/ip/common/rtl "$$f"; \
+	done
+
+# Throwaway Quartus project per block, in out/build/hdl-view/<module>/.
+hdl-view:
+	@[[ -n "$(TOP)" ]] || { echo "usage: make hdl-view TOP=<module, e.g. sipo_reg>" >&2; exit 1; }
+	$(SCRIPTS)/hdl-view.sh $(BUILD)/hdl-view $(TOP) --gui
 
 # ---------------------------------------------------------------------------
 # Housekeeping

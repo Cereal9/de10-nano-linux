@@ -47,17 +47,56 @@ make fpga          # hw/base -> out/fpga/base.rbf  (about 5 minutes)
 make sw            # board tools -> out/sw/
 ```
 
-`FPGA_DESIGN=<name>` builds `hw/<name>/` instead. Each design directory
+`FPGA_DESIGN=<name>` builds `hw/<name>/` instead (`adc`: the LTC2308 LED
+bar graph, see `docs/adc-bringup.md`). Each design directory
 holds:
 
 - `soc_system.tcl`: Platform Designer system, built with `qsys-script`
 - `<top>.v`, `<top>.qsf`, `<top>.sdc`: top level, pins, timing
+
+Shared IP from `hw/ip/<ip>/rtl/` is copied along to `ip/<ip>/rtl/` in the
+build directory; the `.qsf` lists the files it uses from there.
 
 `bsp/scripts/build-fpga.sh` copies the design to `out/build/fpga/<name>/`,
 generates the Platform Designer system, runs synthesis, the HPS DDR3 pin
 assignment script, fit, assembly and timing analysis, and converts the
 `.sof` to a `.rbf`. It stops if timing isn't met. Logs are in the build
 directory, one per step.
+
+## Simulate
+
+Verilog is tested in simulation before it goes near the board, with Icarus
+Verilog, GTKWave and Verilator. They don't need Quartus or a board:
+
+```
+make deps-hdl      # apt install iverilog gtkwave verilator (once)
+make sim           # run every testbench, PASS/FAIL per testbench
+make wave TB=tb_tick_gen   # open that testbench's waveform in GTKWave
+make hdl-lint      # Verilator lint of the synthesizable Verilog
+make hdl-view TOP=sipo_reg   # synthesize one block, open it in Quartus
+```
+
+Reusable blocks live in `hw/ip/<ip>/`: `rtl/` for the Verilog that gets
+synthesized, `tb/` for testbenches (`tb_*.v`) and simulation-only models,
+such as a model of an external chip. `hw/ip/common/` holds small building
+blocks (counters, shift registers) that other IP instantiates. A testbench
+is compiled with its IP's `rtl/` files, `hw/ip/common/rtl/`, and the
+non-testbench files in `tb/`. If `tb/<tb>.gtkw` exists, `make wave` opens
+the waveform with that GTKWave layout.
+
+`make hdl-view` makes a throwaway Quartus project in
+`out/build/hdl-view/<module>/`, runs Analysis & Synthesis and opens it, for
+the RTL Viewer and State Machine Viewer (Tools > Netlist Viewers). The
+project points at the files in the repo, so edits made in Quartus land
+there.
+
+A testbench includes `hw/sim/sim.vh`, checks with `` `CHECK(cond, "msg") ``
+and ends with `sim_finish`, which prints `PASS` or `FAIL`.
+`bsp/scripts/run-sim.sh` judges each testbench by that output. Logs and
+waveforms (`<tb>.log`, `<tb>.vcd`) are in `out/build/sim/`.
+
+The tools are checked when these targets run, not by `check-host.sh`, so
+`make image` doesn't need them.
 
 ## MSEL (SW10) and compression
 

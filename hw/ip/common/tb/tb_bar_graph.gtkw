@@ -1,0 +1,21 @@
+[*] GTKWave save file: opened by make wave TB=tb_bar_graph.
+[*] Start of the sweep over all 4096 values; zoom out to see every step.
+[timestart] 0
+[size] 1400 700
+[pos] -1 -1
+*-15.735171 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-Inputs
+@28
+tb_bar_graph.clk
+@28
+tb_bar_graph.load
+@24
+tb_bar_graph.value[11:0]
+@200
+-Output
+@28
+tb_bar_graph.led[7:0]

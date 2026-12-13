@@ -1,0 +1,25 @@
+[*] GTKWave save file: opened by make wave TB=tb_tick_gen.
+[*] Whole run: ticks DIV=7 cycles apart, stopped while enable is low.
+[timestart] 0
+[size] 1400 700
+[pos] -1 -1
+*-11.109237 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-Inputs
+@28
+tb_tick_gen.clk
+@28
+tb_tick_gen.rst_n
+@28
+tb_tick_gen.enable
+@200
+-Inside
+@24
+tb_tick_gen.dut.count[2:0]
+@200
+-Output
+@28
+tb_tick_gen.tick
