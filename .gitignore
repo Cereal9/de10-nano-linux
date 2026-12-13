@@ -2,6 +2,9 @@
 /out/
 /src/
 
+# Vendor datasheets and manuals (copyrighted; see docs/end-goals.md)
+/ref
+
 # Per-user settings and secrets: never commit. versions.conf holds the
 # version pins and is the only config file that belongs in git.
 /bsp/rootfs/overlay/authorized_keys
