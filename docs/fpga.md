@@ -47,15 +47,18 @@ make fpga          # hw/base -> out/fpga/base.rbf  (about 5 minutes)
 make sw            # board tools -> out/sw/
 ```
 
-`FPGA_DESIGN=<name>` builds `hw/<name>/` instead (`adc`: the LTC2308 LED
-bar graph, see `docs/adc-bringup.md`). Each design directory
-holds:
+`FPGA_DESIGN=<name>` builds `hw/<name>/` instead (`adc`: the LTC2308 ADC,
+see [hw/adc](#hwadc) below). Each design directory holds:
 
 - `soc_system.tcl`: Platform Designer system, built with `qsys-script`
 - `<top>.v`, `<top>.qsf`, `<top>.sdc`: top level, pins, timing
 
 Shared IP from `hw/ip/<ip>/rtl/` is copied along to `ip/<ip>/rtl/` in the
-build directory; the `.qsf` lists the files it uses from there.
+build directory; the `.qsf` lists the files it uses from there. A block
+that is a Platform Designer component has a `<name>_hw.tcl` next to its
+Verilog; `build-fpga.sh` points Platform Designer at `ip/` with
+`--search-path`, and the component's Verilog then comes in through
+`soc_system.qip`, not the `.qsf`.
 
 `bsp/scripts/build-fpga.sh` copies the design to `out/build/fpga/<name>/`,
 generates the Platform Designer system, runs synthesis, the HPS DDR3 pin
@@ -143,6 +146,32 @@ That's expected.
 Pins: from the DE10-Nano pin tables, cross-checked against a published
 DE10-Nano GHRD `.qsf`.
 
+## hw/adc
+
+`hw/base` plus the LTC2308 ADC (milestone B). Same PIOs at the same
+addresses, and:
+
+| Address | Block | What |
+|---|---|---|
+| `0xFF200040` | `adc_regs` (`hw/ip/ltc2308/rtl/ltc2308_regs.v`), 16 registers | ID, CTRL, STATUS, DIV, DATA0; map in [milestone-b.md](milestone-b.md#4-register-block-and-interrupt) |
+| GIC SPI 40 | `f2h_irq0[0]` | `adc_regs` interrupt, level-high while a sample is ready and the IRQ is enabled |
+
+Outside Platform Designer, in the top level: `ltc2308_ctrl` drives the ADC
+pins, takes its run bit and sample period from `adc_regs`, and hands each
+sample back to it and to an LED bar graph (SW0 up: LEDs show `ADC_IN0`).
+The ADC runs at 10 kHz from configuration, before any software.
+
+In Linux, `hw/adc/adc.dtso` adds the PIO devices as in `hw/base` and the
+`adc@ff200040` node, which the `ltc2308_ctrl` driver (`drivers/ltc2308/`,
+`make modules`) turns into the IIO device `ltc2308`:
+
+```
+cat /sys/bus/iio/devices/iio:device*/name       # find "ltc2308"
+cat /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw     # 0..4095 = mV
+```
+
+Wiring, load and every check: [adc-bringup.md](adc-bringup.md).
+
 ## Load and test on the board
 
 There are two ways to load a design. The Linux way is the one to use;
@@ -224,6 +253,8 @@ sudo ./lwpio led 0xa5                          # LEDs 0,2,5,7 on
 sudo ./lwpio sw                                # slide switches
 sudo ./lwpio key                               # buttons, 1 = pressed
 sudo ./lwpio watch                             # SW -> LED[3:0], KEY -> LED[7:6]
+sudo ./lwpio adc                               # hw/adc: print ADC_IN0 until Ctrl-C
+sudo ./lwpio adc div 50000                     # hw/adc: sample at 1 kHz
 ```
 
 `lwpio` refuses to run unless the FPGA is configured and the lightweight
@@ -233,7 +264,6 @@ still works, but the two will overwrite each other's LED values.
 
 ## Board self-test
 
-`bsp/scripts/board-test.sh <board-ip>` checks a running board over SSH,
-read-only, and reports the FPGA state, the bridges, and whether the
-`hw/base` LEDs are present, along with the rest of the system. See
+`bsp/scripts/board-test.sh <board-ip>` also checks the FPGA, its bridges
+and, with `hw/adc` applied, one ADC reading. Details:
 [building.md](building.md#board-self-test).

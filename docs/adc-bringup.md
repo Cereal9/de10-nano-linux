@@ -1,8 +1,11 @@
 # ADC bring-up: checks before and after wiring the pot
 
-Milestone B step 3 (`hw/adc`): a 10 kΩ pot on `ADC_IN0`, shown on the LEDs.
-Do the sections in order and stop at the first check that fails.
-Wiring: `docs/pot-wiring.svg`. Header: manual Figures 3-22 (signals) and 5-4 (orientation on the board).
+Milestone B: a 10 kΩ pot on `ADC_IN0`, first shown on the LEDs (step 3,
+sections A–E), then read from Linux through the registers (step 5,
+section F) and the kernel driver (step 6, section G), with the numbers
+measured in H. Do the sections in order and stop at the first check that
+fails.
+Header: manual Figures 3-22 (signals) and 5-4 (orientation on the board).
 
 The header is **J15 "ADC CON"**, at the bottom edge of the board, below the
 LED row, between KEY0 and the corner mounting hole. On the board it lies
@@ -96,8 +99,13 @@ On the build machine:
 
 ```
 make fpga FPGA_DESIGN=adc        # -> out/fpga/adc.rbf
+make dtbs                        # -> out/overlays/adc.dtbo
 scp out/fpga/adc.rbf out/overlays/adc.dtbo de10@<board>:
 ```
+
+From step 4 on, applying the overlay also adds the ADC node, which needs
+the driver (section G). Without it, the LEDs and PIOs still work; the ADC
+node just has no driver bound, and `lwpio adc` (section F) still works.
 
 On the board. Remove `base` first, if it's applied: both program the same FPGA.
 
@@ -122,3 +130,136 @@ If the LEDs stay off at every knob position while D2 shows a voltage:
 2. If it did, the ADC input may have been damaged by the earlier smoke.
    Step 5 (`lwpio adc`) reads the raw values to tell a dead chip from a dead
    input.
+
+## F. Registers from Linux: `lwpio adc` (step 5)
+
+**Result (2026-12-14):** passed. ID `0x23080100`, `DIV` read back 50000
+(1 kHz) and 5000 (10 kHz), and `div 1` was raised to 134 (373 kHz).
+Reading with the knob near the top: 3842.
+
+The register block (`ltc2308_regs.v`) at `0xFF200040`, read directly
+through `/dev/mem`. No driver yet: this proves the FPGA side on the real
+board. If the driver from section G is loaded, unload it first
+(`sudo rmmod ltc2308_ctrl`): both would clear STATUS.
+
+```
+make sw                                      # -> out/sw/lwpio
+scp out/sw/lwpio de10@<board>:
+```
+
+On the board, with `hw/adc` applied (section E):
+
+```
+sudo ./lwpio adc
+```
+
+| # | Do | Expect |
+|:--|:---|:-------|
+| F1 | Run it | first line `adc: ID 0x23080100 (version 1.0), DIV 5000 (10000.0 Hz), CTRL 0x1` |
+| F2 | Knob at the 0 V end | `raw` near 0 |
+| F3 | Turn the knob | `raw` follows, about 1 count per mV of V(D2) |
+| F4 | Knob at the 5 V end | `raw 4095` (the input is above 4.096 V) |
+| F5 | Ctrl-C, then `sudo ./lwpio adc div 50000` | `DIV 50000 (1000.0 Hz)`; `sudo ./lwpio adc` still reads |
+| F6 | `sudo ./lwpio adc div 1` | `DIV 134`: the FPGA raised it to the minimum |
+| F7 | `sudo ./lwpio adc div 5000` | back to 10 kHz |
+
+`no ADC at 0xff200040 (ID ...)`: the loaded design isn't the step 4
+`hw/adc` (an old `adc.rbf`?). Rebuild it and copy it again.
+
+## G. Kernel driver (step 6)
+
+**Result (2026-12-14):** passed. `dmesg`: `ltc2308-ctrl ff200040.adc:
+LTC2308 controller v1.0, 10000 Hz, IRQ 49`. The ADC is `iio:device1`
+(`iio:device0` is the ADXL345). Sweeping the knob: 0 at one end, 4048–4093
+at the other. That end is just under full scale rather than pinned at
+4095 because the 2.2 kΩ series resistor makes it about 5 V × 10 / 12.2 ≈
+4.1 V, right at the 4.096 V limit. Noise about ±25 mV at a fixed knob
+position. `/proc/interrupts`: `49: 13 → 23  GIC-0  72 Level  ff200040.adc`
+for 10 reads, one interrupt per read (13 = the 3 earlier reads + 10).
+GIC hardware IRQ 72 = SPI 40 + 32, as the overlay says.
+
+The IIO driver (`drivers/ltc2308/ltc2308_ctrl.c`) binds to the overlay's
+`adc@ff200040` node. Each read of `in_voltage0_raw` arms the interrupt,
+sleeps until the next sample, and returns it.
+
+**Quick way** (no reflash): build the module and load it by hand.
+
+```
+make modules                                 # -> out/modules/ltc2308_ctrl.ko
+scp out/modules/ltc2308_ctrl.ko de10@<board>:
+```
+
+On the board, with `hw/adc` applied:
+
+```
+sudo insmod ltc2308_ctrl.ko
+dmesg | grep ltc2308
+```
+
+**Permanent way:** `make image` now builds and installs the module
+(`/usr/lib/modules/<release>/updates/`), and udev loads it by itself when
+the overlay adds the node. Reflash with the new image ([getting-started.md](getting-started.md#3-write-the-sd-card)),
+then copy `adc.rbf` and `adc.dtbo` as in section E.
+
+| # | Do | Expect |
+|:--|:---|:-------|
+| G1 | `dmesg \| grep ltc2308` | `ltc2308-ctrl ff200040.adc: LTC2308 controller v1.0, 10000 Hz, IRQ <n>` |
+| G2 | `cat /sys/bus/iio/devices/iio:device*/name` | one of them is `ltc2308` (the accelerometer is `adxl345`) |
+| G3 | `cd` to that directory, `cat in_voltage0_raw` | a number from 0 to 4095 that matches V(D2) in mV |
+| G4 | Turn the knob, `cat in_voltage0_raw` again | follows the knob, about 0 to 4095 |
+| G5 | `cat in_voltage_scale` | `1` (raw × 1 = mV) |
+| G6 | `grep ff200040 /proc/interrupts`, read 10 times, grep again | the count went up by exactly 10 |
+| G7 | `cat sampling_frequency`, then `echo 1000 \| sudo tee sampling_frequency` | `10000`, then reads still work and `sampling_frequency` says `1000` |
+| G8 | `echo 10000 \| sudo tee sampling_frequency` | back to 10 kHz |
+
+G6 in one go:
+
+```
+grep ff200040 /proc/interrupts
+for i in $(seq 10); do cat in_voltage0_raw; done
+grep ff200040 /proc/interrupts
+```
+
+The interrupt is listed under the device's name, `ff200040.adc` (the
+driver passes `dev_name()` to `devm_request_irq`), not under `ltc2308`.
+
+If G1 says `unexpected ID`: the FPGA has a different design loaded. If
+reads hang for a moment and fail with `Connection timed out`: no interrupt
+reached the CPU. Check that `/proc/interrupts` has the `ff200040.adc` line, and
+that `sudo ./lwpio adc` (section F, after `rmmod`) still sees samples.
+
+## H. Numbers (step 7)
+
+**Result (2026-12-14):** one read takes 136 µs at the fastest sample rate
+and 213 µs at 10 kHz (bash `read`, no new process); with `cat` it is
+6.75 ms either way. Table and what it means:
+[milestone-b.md](milestone-b.md#7-tests-and-docs).
+
+Milestone B's measurements, with the driver loaded, in the IIO device's
+directory:
+
+```
+time (for i in $(seq 1000); do cat in_voltage0_raw >/dev/null; done)
+```
+
+Write down the real time: divided by 1000, it is the time for one read,
+including starting `cat` each time. Then the same at the fastest rate the
+FPGA allows:
+
+```
+echo 400000 | sudo tee sampling_frequency     # the FPGA clamps to about 373 kHz
+time (for i in $(seq 1000); do cat in_voltage0_raw >/dev/null; done)
+echo 10000 | sudo tee sampling_frequency
+```
+
+At 10 kHz a read waits up to 100 µs for the next sample, so the two times
+show how much of a read is the wait for the ADC and how much is Linux
+(process start, sysfs, the interrupt). One `cat` per read is the slow part;
+milestone C replaces single reads with a DMA stream.
+
+Then run the board self-test from the build machine; with `hw/adc` applied
+it reads the ADC too:
+
+```
+bsp/scripts/board-test.sh <board>
+```
