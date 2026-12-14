@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
- * Device tree overlay for hw/adc (same devices as hw/base). Applying it:
+ * Device tree overlay for hw/adc: the hw/base devices plus the ADC. Applying
+ * it:
  *
  *   1. programs the FPGA with /lib/firmware/adc.rbf (bridges are disabled
  *      while it loads and enabled afterwards), then
@@ -8,12 +9,16 @@
  *      - LED[7:0]  -> /sys/class/leds/de10:green:led0..7 (LED0: heartbeat)
  *      - KEY[1:0]  -> input device "de10-keys" (KEY_PROG1, KEY_PROG2)
  *      - SW[3:0]   -> GPIO lines "SW0".."SW3" (sudo gpioget, gpiomon)
+ *      - ADC_IN0   -> IIO device "ltc2308":
+ *                     /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw
  *
- * The ADC itself has no Linux device yet (milestone B steps 4-6): with SW0
- * up the LEDs show ADC_IN0 straight from the FPGA, whatever Linux writes.
+ * With SW0 up the LEDs show ADC_IN0 straight from the FPGA, whatever Linux
+ * writes to them.
  *
- * The drivers are mainline: gpio-altera for the PIO blocks, leds-gpio and
- * gpio-keys-polled on top. No custom kernel code and no /dev/mem.
+ * The PIO drivers are mainline: gpio-altera, with leds-gpio and
+ * gpio-keys-polled on top. The ADC uses this repo's driver,
+ * drivers/ltc2308/ltc2308_ctrl.c (`make modules`); udev loads it when this
+ * overlay adds the node, by its compatible string.
  *
  *   sudo de10-overlay apply adc      # or: systemctl enable --now de10-overlay@adc
  *   sudo de10-overlay remove adc
@@ -28,6 +33,7 @@
 
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
+#include <dt-bindings/interrupt-controller/arm-gic.h>
 
 &{/soc/base_fpga_region} {
 	/*
@@ -69,6 +75,26 @@
 		gpio-controller;
 		#gpio-cells = <2>;
 		gpio-line-names = "KEY0", "KEY1";
+	};
+
+	/*
+	 * LTC2308 register block (hw/ip/ltc2308/rtl/ltc2308_regs.v): 16
+	 * registers at 0x40 on the lightweight bridge (hw/adc/soc_system.tcl).
+	 *
+	 * Interrupt: adc_regs drives f2h_irq0[0], the first FPGA-to-HPS
+	 * interrupt, which is GIC SPI 40 (interrupt ID 72). Checked against
+	 * Terasic's GHRD on the system CD: its soc_system.qsys connects
+	 * dipsw_pio to f2h_irq0 irqNumber 0, and its generated soc_system.dts
+	 * gives dipsw_pio "interrupts = <0 40 1>". Level-high: the line stays
+	 * up until the driver clears STATUS.DRDY. The parent is the GIC (&intc,
+	 * resolved against the base DTB's __symbols__ when the overlay is
+	 * applied); /soc already names it, but dtc can't see that from here.
+	 */
+	adc@ff200040 {
+		compatible = "de10,ltc2308-ctrl";
+		reg = <0xff200040 0x40>;
+		interrupt-parent = <&intc>;
+		interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
 	};
 
 	leds {
