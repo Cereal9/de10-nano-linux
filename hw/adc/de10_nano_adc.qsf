@@ -11,8 +11,10 @@ set_global_assignment -name NUM_PARALLEL_PROCESSORS ALL
 
 set_global_assignment -name VERILOG_FILE de10_nano_adc.v
 # Shared IP from hw/ip/<ip>/rtl/, copied to ip/<ip>/rtl/ by build-fpga.sh.
+# ltc2308_regs.v is not listed: Platform Designer adds it through
+# soc_system.qip (it is a component of soc_system, see ltc2308_regs_hw.tcl).
 set_global_assignment -name VERILOG_FILE ip/common/rtl/reset_sync.v
-set_global_assignment -name VERILOG_FILE ip/common/rtl/tick_gen.v
+set_global_assignment -name VERILOG_FILE ip/common/rtl/tick_gen_var.v
 set_global_assignment -name VERILOG_FILE ip/common/rtl/sck_gen.v
 set_global_assignment -name VERILOG_FILE ip/common/rtl/sipo_reg.v
 set_global_assignment -name VERILOG_FILE ip/common/rtl/piso_reg.v

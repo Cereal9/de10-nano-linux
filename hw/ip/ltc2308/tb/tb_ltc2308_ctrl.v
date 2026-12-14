@@ -29,13 +29,13 @@ module tb_ltc2308_ctrl;
 	wire        valid;
 
 	ltc2308_ctrl #(
-		.CLK_HZ     (50_000_000),
-		.SAMPLE_DIV (SAMPLE_DIV)
+		.CLK_HZ     (50_000_000)
 	) dut (
 		.clk        (clk),
 		.rst_n      (rst_n),
 		.enable     (enable),
 		.channel    (channel),
+		.sample_div (SAMPLE_DIV[23:0]),
 		.adc_convst (convst),
 		.adc_sck    (sck),
 		.adc_sdi    (sdi),

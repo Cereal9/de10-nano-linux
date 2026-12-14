@@ -1,0 +1,28 @@
+[*] GTKWave save file: opened by make wave TB=tb_tick_gen_var.
+[*] Whole run: div changes 5 -> 12 -> 3 -> 200 -> 10 -> 1 -> 0 -> 4.
+[*] Look for the 200 -> 10 change: count jumps back to 0 straight away.
+[timestart] 0
+[size] 1400 700
+[pos] -1 -1
+*-13.0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 220
+[sst_expanded] 1
+@200
+-Inputs
+@28
+tb_tick_gen_var.clk
+tb_tick_gen_var.rst_n
+tb_tick_gen_var.enable
+@24
+tb_tick_gen_var.div[7:0]
+@200
+-Inside
+@24
+tb_tick_gen_var.dut.count[7:0]
+@28
+tb_tick_gen_var.dut.wrap
+@200
+-Output
+@28
+tb_tick_gen_var.tick

@@ -1,0 +1,48 @@
+[*] GTKWave save file: opened by make wave TB=tb_ltc2308_regs.
+[*] Bus reads and writes into the register block; valid pulses stand in for the ADC.
+[*] Zoom on one bus_read: readdata changes on the clock edge after read is high.
+[timestart] 0
+[size] 1400 800
+[pos] -1 -1
+*-14.0 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1 -1
+[sst_width] 220
+[signals_width] 240
+[sst_expanded] 1
+@200
+-Avalon bus
+@28
+tb_ltc2308_regs.clk
+tb_ltc2308_regs.rst_n
+@22
+tb_ltc2308_regs.av_address[3:0]
+@28
+tb_ltc2308_regs.av_read
+tb_ltc2308_regs.av_write
+@22
+tb_ltc2308_regs.av_writedata[31:0]
+tb_ltc2308_regs.av_readdata[31:0]
+@200
+-From the ADC controller
+@28
+tb_ltc2308_regs.valid
+@22
+tb_ltc2308_regs.sample_ch[2:0]
+@24
+tb_ltc2308_regs.sample[11:0]
+@200
+-Registers
+@28
+tb_ltc2308_regs.dut.ctrl_run
+tb_ltc2308_regs.dut.ctrl_irq_en
+tb_ltc2308_regs.dut.drdy
+tb_ltc2308_regs.dut.ovr
+@24
+tb_ltc2308_regs.dut.div[23:0]
+tb_ltc2308_regs.dut.data0[11:0]
+@200
+-Outputs
+@28
+tb_ltc2308_regs.irq
+tb_ltc2308_regs.run
+@24
+tb_ltc2308_regs.sample_div[23:0]

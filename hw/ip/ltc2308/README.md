@@ -2,7 +2,8 @@
 
 Reads the DE10-Nano's on-board LTC2308 (12-bit, 8-channel, 0–4.096 V) over
 its SPI-style interface and outputs one sample per period with a `valid`
-strobe. Milestone B step 2, see `docs/milestone-b.md`.
+strobe (milestone B step 2), plus the register block and interrupt that
+Linux uses (step 4). See `docs/milestone-b.md`.
 
 ## Theory
 
@@ -24,20 +25,21 @@ wires them together. Listed so that each block comes after what it uses.
 
 | # | Module | Where | What it is | Builds on |
 |:--|:-------|:------|:-----------|:----------|
-| 1 | `tick_gen` | `hw/ip/common/rtl/` | Counter that pulses `tick` every N cycles: the sample rate | — |
+| 1 | `tick_gen_var` | `hw/ip/common/rtl/` | Counter that pulses `tick` every `div` cycles, `div` an input: the sample rate (step 4; was `tick_gen`, a fixed N) | — |
 | 2 | `sck_gen` | `hw/ip/common/rtl/` | Makes SCK (clk/4) and `rise`/`fall` enables for the shift registers | — |
 | 3 | `sipo_reg` | `hw/ip/common/rtl/` | Serial-in, parallel-out shift register: SDO bits → 12-bit word | — |
 | 4 | `piso_reg` | `hw/ip/common/rtl/` | Parallel-load, serial-out shift register: channel word → SDI | — |
 | 5 | `hold_reg` | `hw/ip/common/rtl/` | Output register with `valid`: holds the last result | — |
 | 6 | `ltc2308_fsm` | `rtl/` | Sequencer: when to pulse CONVST, wait, run SCK, publish | 2 (tested with it) |
 | 7 | `ltc2308_ctrl` | `rtl/` | Top level: instantiates 1–6 and wires them | 1–6 |
+| 8 | `ltc2308_regs` | `rtl/` | Register block for Linux: Avalon-MM slave, `irq`, and a conduit to 7's `enable`, `sample_div` and outputs. A Platform Designer component (`ltc2308_regs_hw.tcl`) | 7 (beside it, not inside) |
 
 Used next to it in `hw/adc` (milestone B step 3): `reset_sync` (power-on
 reset, released on a clock edge) and `bar_graph` (12-bit value as 8 LEDs),
 both in `hw/ip/common/rtl/`.
 
 ```
- tick_gen ──tick──> ltc2308_fsm ──convst──────────────────────> CONVST
+tick_gen_var ─tick─> ltc2308_fsm ──convst──────────────────────> CONVST
                          │  ──sck_run──> sck_gen ──sck───────────> SCK
                          │                 │rise   │fall
                          │  ──word──> piso_reg <───┘ ────────────> SDI
@@ -45,6 +47,10 @@ both in `hw/ip/common/rtl/`.
  SDO ──────────────────────────────> sipo_reg <── rise
                          │                 │ data[11:0]
                          └──publish──> hold_reg ──> sample, sample_ch, valid
+                                                              │
+   HPS (LW bridge) <── Avalon-MM, irq ──> ltc2308_regs <──────┘
+                                              │ run, sample_div
+                                              └──> enable, sample_div of the above
 ```
 
 ### Figure 1: RTL Viewer
@@ -82,16 +88,21 @@ IDLE ──tick──> CONVST ──cnt = 2──> CONV ──cnt = 82──> SH
 | Step | Command |
 |:-----|:--------|
 | Run every testbench | `make sim` |
+| Build the `hw/adc` design | `make fpga FPGA_DESIGN=adc` |
 | Waveform of one testbench (layout preloaded) | `make wave TB=tb_sipo_reg` |
 | Lint | `make hdl-lint` |
 | RTL / State Machine Viewer of one block | `make hdl-view BLOCK=sipo_reg` |
 
-Testbenches: `tb_tick_gen`, `tb_sck_gen`, `tb_sipo_reg`, `tb_piso_reg`,
+Testbenches: `tb_tick_gen`, `tb_tick_gen_var`, `tb_sck_gen`, `tb_sipo_reg`, `tb_piso_reg`,
 `tb_hold_reg`, `tb_reset_sync`, `tb_bar_graph` (in `hw/ip/common/tb/`),
 `tb_ltc2308_fsm`, `tb_ltc2308_ctrl`, which runs the whole controller
 against `tb/ltc2308_model.v` (a model of the chip that reports every
 datasheet timing violation), and `tb_adc_bar`, the `hw/adc` data path from
 power-on reset to LEDs while the pot is swept from 0 to 5 V and back.
+Step 4 adds `tb_ltc2308_regs` (the register block alone, driven by bus
+tasks from `hw/sim/avalon.vh`) and `tb_ltc2308_bus` (registers +
+controller + chip model, read the way the driver reads, at 10 kHz and at
+the 134-cycle minimum period).
 
 ## Results
 
@@ -113,3 +124,9 @@ power-on reset to LEDs while the pot is swept from 0 to 5 V and back.
   26 ns of the 40 ns window. All four ADC registers sit in the I/O cells.
 - On the board (2026-12-13): `hw/adc` loaded through `de10-overlay`; the
   LED bar follows the pot on ADC_IN0. See `docs/adc-bringup.md`.
+- Step 4 mutation checks: `irq` ignoring `IRQ_EN`, no `DIV` clamp, and a
+  `STATUS` clear that wins over a new sample each make `tb_ltc2308_regs`
+  fail; allowing a `DIV` shorter than a frame makes `tb_ltc2308_bus` fail
+  its rate check; an `==` wrap in `tick_gen_var` makes `tb_tick_gen_var`
+  fail. `tb_ltc2308_bus`: 20 conversions in 2 ms at `DIV` 5000, 100 in
+  13 400 cycles at `DIV` 134, no model timing violations.

@@ -8,7 +8,8 @@
 # <top>.v, <top>.qsf and <top>.sdc, where <top> is the directory's single .qsf.
 # Sources are copied to <build-dir>, so nothing generated lands in hw/. The
 # shared IP in hw/ip/<ip>/rtl/ is copied to <build-dir>/ip/<ip>/rtl/, where the
-# .qsf can list it (VERILOG_FILE ip/common/rtl/tick_gen.v).
+# .qsf can list it (VERILOG_FILE ip/common/rtl/tick_gen.v), and where
+# Platform Designer finds custom components (*_hw.tcl).
 #
 # Environment:
 #   QUARTUS_ROOTDIR   Quartus install (the directory holding bin/quartus_sh)
@@ -51,12 +52,16 @@ for rtl in "$repo"/hw/ip/*/rtl; do
 	cp -r "$rtl" "ip/$ipname/"
 done
 
+# Custom components (<name>_hw.tcl, e.g. hw/ip/ltc2308/rtl/ltc2308_regs_hw.tcl)
+# are found in the copied ip/ tree; '$' keeps the default IP library.
+search="$PWD/ip/**/*,\$"
+
 log "Platform Designer: soc_system.tcl -> soc_system.qsys"
-"$qsys/qsys-script" --script=soc_system.tcl >qsys-script.log 2>&1 ||
+"$qsys/qsys-script" --search-path="$search" --script=soc_system.tcl >qsys-script.log 2>&1 ||
 	{ tail -20 qsys-script.log; die "qsys-script failed (see $build/qsys-script.log)"; }
 
 log "Platform Designer: generate HDL"
-"$qsys/qsys-generate" soc_system.qsys --synthesis=VERILOG \
+"$qsys/qsys-generate" soc_system.qsys --synthesis=VERILOG --search-path="$search" \
 	--output-directory=soc_system --part=5CSEBA6U23I7 >qsys-generate.log 2>&1 ||
 	{ grep -E 'Error' qsys-generate.log | tail -20; die "qsys-generate failed (see $build/qsys-generate.log)"; }
 

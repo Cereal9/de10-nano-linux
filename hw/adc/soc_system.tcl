@@ -1,15 +1,21 @@
 # SPDX-License-Identifier: GPL-2.0-only
-# Platform Designer system for the adc design (same as hw/base), built with
-# qsys-script:
+# Platform Designer system for the adc design: hw/base plus the LTC2308
+# register block. Built by build-fpga.sh with qsys-script:
 #
-#   qsys-script --script=soc_system.tcl   (writes soc_system.qsys)
+#   qsys-script --search-path='<build>/ip/**/*,$' --script=soc_system.tcl
 #
 # HPS with only the lightweight HPS-to-FPGA bridge (Linux sees it at
-# 0xFF200000), and three PIOs behind it:
+# 0xFF200000), and behind it:
 #
-#   0xFF200000  led_pio  8 outputs  -> LED[7:0]
-#   0xFF200010  sw_pio   4 inputs   <- SW[3:0]
-#   0xFF200020  key_pio  2 inputs   <- KEY[1:0] (low when pressed)
+#   0xFF200000  led_pio   8 outputs  -> LED[7:0]
+#   0xFF200010  sw_pio    4 inputs   <- SW[3:0]
+#   0xFF200020  key_pio   2 inputs   <- KEY[1:0] (low when pressed)
+#   0xFF200040  adc_regs  16 registers (64 bytes), hw/ip/ltc2308/rtl/
+#                         ltc2308_regs.v; its interrupt is f2h_irq0[0],
+#                         GIC SPI 40 (see hw/adc/adc.dtso)
+#
+# adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
+# aligned to its span (64 bytes).
 #
 # The HPS memory settings describe the board's DDR3 (two 8-bit x 4 Gbit chips
 # behind a 32-bit interface, 400 MHz, CL 7). They match the register values in
@@ -34,13 +40,13 @@ set_instance_parameter_value clk_0 resetSynchronousEdges NONE
 add_instance hps_0 altera_hps
 
 # Bridges: lightweight HPS-to-FPGA only. No HPS-to-FPGA or FPGA-to-HPS bridge,
-# no FPGA-to-SDRAM ports.
+# no FPGA-to-SDRAM ports. FPGA-to-HPS interrupts on, for adc_regs.
 set_instance_parameter_value hps_0 LWH2F_Enable true
 set_instance_parameter_value hps_0 S2F_Width 0
 set_instance_parameter_value hps_0 F2S_Width 0
 set_instance_parameter_value hps_0 F2SDRAM_Type {}
 set_instance_parameter_value hps_0 F2SDRAM_Width {}
-set_instance_parameter_value hps_0 F2SINTERRUPT_Enable false
+set_instance_parameter_value hps_0 F2SINTERRUPT_Enable true
 set_instance_parameter_value hps_0 MPU_EVENTS_Enable false
 
 # DDR3 (see sdram_config.h: ROWBITS 15, COLBITS 10, BANKBITS 3, IFWIDTH 32,
@@ -91,11 +97,16 @@ add_pio led_pio 8 Output
 add_pio sw_pio  4 Input
 add_pio key_pio 2 Input
 
+# --- ADC registers (custom component: ltc2308_regs_hw.tcl) ---------------------
+add_instance adc_regs ltc2308_regs
+set_instance_parameter_value adc_regs MIN_DIV 134
+set_instance_parameter_value adc_regs RST_DIV 5000
+
 # --- Clocks and resets ---------------------------------------------------------
-foreach m {hps_0.h2f_lw_axi_clock led_pio.clk sw_pio.clk key_pio.clk} {
+foreach m {hps_0.h2f_lw_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock} {
 	add_connection clk_0.clk $m
 }
-foreach r {led_pio.reset sw_pio.reset key_pio.reset} {
+foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset} {
 	add_connection clk_0.clk_reset $r
 	add_connection hps_0.h2f_reset $r
 }
@@ -108,6 +119,11 @@ proc map {slave base} {
 map led_pio.s1 0x0000
 map sw_pio.s1  0x0010
 map key_pio.s1 0x0020
+map adc_regs.s0 0x0040
+
+# --- Interrupts: adc_regs -> f2h_irq0[0] -------------------------------------------
+add_connection hps_0.f2h_irq0 adc_regs.irq
+set_connection_parameter_value hps_0.f2h_irq0/adc_regs.irq irqNumber 0
 
 # --- Exported conduits -----------------------------------------------------------
 set_interface_property clk EXPORT_OF clk_0.clk_in
@@ -116,5 +132,6 @@ set_interface_property memory EXPORT_OF hps_0.memory
 set_interface_property led EXPORT_OF led_pio.external_connection
 set_interface_property sw EXPORT_OF sw_pio.external_connection
 set_interface_property key EXPORT_OF key_pio.external_connection
+set_interface_property adc EXPORT_OF adc_regs.adc
 
 save_system soc_system.qsys

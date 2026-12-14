@@ -1,19 +1,24 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Top level of the adc design (milestone B step 3): hw/base plus the LTC2308
-// controller and an LED bar graph, the first test of the ADC on the board.
+// Top level of the adc design: hw/base plus the LTC2308 controller, its
+// register block for Linux (milestone B step 4) and an LED bar graph (step 3).
 //
 //   SW0 up:   LED[7:0] show ADC_IN0 as a bar, 0.512 V per LED
 //             (0 V: all off, >= 3.84 V: all 8 on)
 //   SW0 down: LED[7:0] belong to led_pio, exactly as in hw/base
 //
-// The ADC samples ADC_IN0 at 10 kHz all the time; SW0 only picks what the
-// LEDs show. Everything is on FPGA_CLK1_50.
+// The ADC samples ADC_IN0 from power-up at 10 kHz (CTRL.RUN and DIV reset
+// to that), so the bar works with no software. Linux can change the rate or
+// stop it through the registers; SW0 only picks what the LEDs show.
+// Everything is on FPGA_CLK1_50.
 //
 //   FPGA_CLK1_50 ─┬─> reset_sync ──rst_n──┐
 //                 │                       v
-//   ADC pins <────┼──────────────> ltc2308_ctrl ──sample, valid──> bar_graph ──bar──┐
-//                 │                                                                 v
-//                 └─> soc_system (HPS, PIOs) ──led_pio─────────────────────────> SW0 mux ──> LED
+//   ADC pins <────┼──────────────> ltc2308_ctrl ──sample, valid──┬──> bar_graph ──bar──┐
+//                 │                   ^ run, sample_div          │                     │
+//                 │                   │                          v                     │
+//                 └─> soc_system: HPS, PIOs, adc_regs (0xFF200040, IRQ 0)              │
+//                          │ led_pio                                                   v
+//                          └──────────────────────────────────────────────────────> SW0 mux ──> LED
 //
 // The HPS_DDR3_* pins are dedicated HPS pins, as in hw/base.
 module de10_nano_adc (
@@ -51,6 +56,8 @@ module de10_nano_adc (
 	wire [11:0] sample;
 	wire [2:0]  sample_ch;
 	wire        valid;
+	wire        adc_run;			// CTRL.RUN, from adc_regs
+	wire [23:0] adc_div;			// DIV, from adc_regs
 	wire [7:0]  bar;
 
 	soc_system u0 (
@@ -59,6 +66,13 @@ module de10_nano_adc (
 		.led_export         (led_pio),
 		.sw_export          (SW),
 		.key_export         (KEY),
+
+		// adc_regs conduit: registers out, results in
+		.adc_run            (adc_run),
+		.adc_sample_div     (adc_div),
+		.adc_sample         (sample),
+		.adc_sample_ch      (sample_ch),
+		.adc_valid          (valid),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),
@@ -87,13 +101,13 @@ module de10_nano_adc (
 	);
 
 	ltc2308_ctrl #(
-		.CLK_HZ     (50_000_000),
-		.SAMPLE_DIV (5000)		// 10 kHz
+		.CLK_HZ     (50_000_000)
 	) u_adc (
 		.clk        (clk),
 		.rst_n      (rst_n),
-		.enable     (1'b1),
+		.enable     (adc_run),
 		.channel    (3'd0),		// ADC_IN0, header pin 2
+		.sample_div (adc_div),
 		.adc_convst (ADC_CONVST),
 		.adc_sck    (ADC_SCK),
 		.adc_sdi    (ADC_SDI),
@@ -115,5 +129,4 @@ module de10_nano_adc (
 	// LEDs (no register uses it), so a glitch while it moves is invisible.
 	assign LED = SW[0] ? bar : led_pio;
 
-	wire unused_ok = &{1'b0, sample_ch};	// only channel 0 is used here
 endmodule

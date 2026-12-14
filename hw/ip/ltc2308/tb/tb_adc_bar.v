@@ -21,8 +21,8 @@ module tb_adc_bar;
 
 	reset_sync #(.STAGES(3)) u_rst (.clk(clk), .arst_n(1'b1), .rst_n(rst_n));
 
-	ltc2308_ctrl #(.CLK_HZ(50_000_000), .SAMPLE_DIV(SAMPLE_DIV)) u_ctrl (
-		.clk(clk), .rst_n(rst_n), .enable(1'b1), .channel(3'd0),
+	ltc2308_ctrl #(.CLK_HZ(50_000_000)) u_ctrl (
+		.clk(clk), .rst_n(rst_n), .enable(1'b1), .channel(3'd0), .sample_div(SAMPLE_DIV),
 		.adc_convst(convst), .adc_sck(sck), .adc_sdi(sdi), .adc_sdo(sdo),
 		.sample(sample), .sample_ch(sample_ch), .valid(valid));
 

@@ -5,7 +5,7 @@
 // wires. All logic lives in the blocks, each with its own testbench.
 //
 //                        ┌────────────┐
-//   enable ─────────────>│  tick_gen  │── tick ──┐
+//   enable, sample_div ─>│tick_gen_var│── tick ──┐
 //                        └────────────┘          │
 //                        ┌────────────┐          v
 //   enable, channel ────>│ltc2308_fsm │<── sck_fall ──────────┐
@@ -28,7 +28,7 @@
 //                                                                             valid
 //
 // What each block does, in one line:
-//   tick_gen    sample-rate timer: one tick every SAMPLE_DIV cycles
+//   tick_gen_var sample-rate timer: one tick every sample_div cycles
 //   ltc2308_fsm when to pulse CONVST, wait, clock 12 bits, publish
 //   sck_gen     makes SCK (clk/4) and the rise/fall enables
 //   piso_reg    sends the 6-bit channel word on SDI, MSB first, on SCK falls
@@ -44,10 +44,7 @@
 `default_nettype none
 
 module ltc2308_ctrl #(
-	parameter integer CLK_HZ     = 50_000_000,
-	// Cycles from one CONVST to the next. 5000 = 10 kHz at 50 MHz. Must be
-	// at least FRAME_CYCLES (below), or frames would overlap.
-	parameter integer SAMPLE_DIV = 5000
+	parameter integer CLK_HZ = 50_000_000
 ) (
 	input  wire        clk,
 	input  wire        rst_n,		// synchronous reset, active low
@@ -55,6 +52,12 @@ module ltc2308_ctrl #(
 	// Control
 	input  wire        enable,		// 1: sample continuously
 	input  wire [2:0]  channel,		// ADC_IN0..7 to convert next
+	// Cycles from one CONVST to the next: 5000 = 10 kHz at 50 MHz. Can
+	// change at any time. Keep it >= MIN_DIV (134 at 50 MHz, about
+	// 373 ksps): a tick that comes while a frame is still running is
+	// ignored by the sequencer, so a smaller value gives an uneven rate,
+	// not overlapping frames. ltc2308_regs clamps it for software.
+	input  wire [23:0] sample_div,
 
 	// ADC pins (DE10-Nano manual Table 3-12)
 	output wire        adc_convst,
@@ -80,10 +83,11 @@ module ltc2308_ctrl #(
 	wire        publish;		// fsm -> hold_reg
 	wire [2:0]  ch_conv;		// fsm -> hold_reg
 
-	tick_gen #(.DIV(SAMPLE_DIV)) u_tick (
+	tick_gen_var #(.W(24)) u_tick (
 		.clk    (clk),
 		.rst_n  (rst_n),
 		.enable (enable),
+		.div    (sample_div),
 		.tick   (tick)
 	);
 
@@ -140,20 +144,10 @@ module ltc2308_ctrl #(
 		.valid (valid)
 	);
 
-	// ---- Build-time check (simulation only) -------------------------------
-	// One frame: CONVST + conversion + 12 SCK periods + a few cycles of slack.
-	localparam integer NS_PER_CLK   = 1_000_000_000 / CLK_HZ;
-	localparam integer FRAME_CYCLES = (1600 + NS_PER_CLK - 1) / NS_PER_CLK + 2
-					  + 12 * 2 * SCK_HALF + 4;
-	// synthesis translate_off
-	initial begin
-		if (SAMPLE_DIV < FRAME_CYCLES) begin
-			$display("FAIL: ltc2308_ctrl SAMPLE_DIV %0d < frame length %0d cycles",
-				 SAMPLE_DIV, FRAME_CYCLES);
-			$finish;
-		end
-	end
-	// synthesis translate_on
+	// Shortest useful sample_div: one frame is CONVST plus conversion (82
+	// cycles) + 12 SCK periods (48) + slack (4) = 134 cycles at 50 MHz. The slack
+	// also covers tACQ, 240 ns from the 7th SCK rise to the next CONVST.
+	// ltc2308_regs.MIN_DIV holds this number; tb_ltc2308_bus runs at it.
 endmodule
 
 `default_nettype wire
