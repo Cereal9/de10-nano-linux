@@ -5,6 +5,7 @@
 #   make deps      install host packages (apt, needs sudo)
 #   make image     build everything -> out/de10-nano.img (+ .img.xz)
 #   make uboot | kernel | dtbs | rootfs
+#   make modules   build the out-of-tree drivers in drivers/ -> out/modules/
 #   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
 #   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
 #   make sim       run the HDL testbenches in hw/ip/*/tb/ (Icarus Verilog)
@@ -157,6 +158,27 @@ kernel: check-host $(LINUX_BUILD)/.config
 	$(LINUX_MAKE) -s --no-print-directory kernelrelease > $(OUT)/kernel.release
 
 # ---------------------------------------------------------------------------
+# Out-of-tree drivers: drivers/<name>/ with a Kbuild file, built against the
+# pinned kernel. Objects go to out/build/drivers/<name>/ (MO=, so nothing is
+# written into drivers/); the .ko files are installed into MODULES_DIR
+# (lib/modules/<release>/updates/), which `make image` copies to the board,
+# and copied to out/modules/ for scp during bring-up.
+
+DRIVERS := $(patsubst %/Kbuild,%,$(sort $(wildcard drivers/*/Kbuild)))
+
+.PHONY: modules
+modules: kernel
+	@mkdir -p $(OUT)/modules
+	@for d in $(DRIVERS); do \
+		n=$$(basename $$d); \
+		echo ">> module $$n"; \
+		$(LINUX_MAKE) M=$(TOP)/$$d MO=$(BUILD)/drivers/$$n W=1 modules; \
+		$(LINUX_MAKE) M=$(TOP)/$$d MO=$(BUILD)/drivers/$$n \
+			INSTALL_MOD_PATH=$(MODULES_DIR) INSTALL_MOD_STRIP=1 modules_install; \
+		install -m 0644 $(BUILD)/drivers/$$n/*.ko $(OUT)/modules/; \
+	done
+
+# ---------------------------------------------------------------------------
 # Device tree (built against the kernel tree's includes and dtc)
 
 DTS_BOARD  := bsp/dts/socfpga_cyclone5_de10nano-bsp.dts
@@ -261,7 +283,7 @@ $(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
 IMAGE := $(OUT)/de10-nano.img
 
 .PHONY: image
-image: uboot kernel dtbs rootfs
+image: uboot kernel modules dtbs rootfs
 	@umask 077 && printf '%s\n' "$$USER_PASSWORD" | openssl passwd -6 -stdin > $(BUILD)/password.hash
 	sudo env ROOTFS_DIR=$(ROOTFS_DIR) STAGE_DIR=$(BUILD)/stage OUT_DIR=$(OUT) \
 		IMAGE=$(IMAGE) MODULES_DIR=$(MODULES_DIR) \
@@ -350,7 +372,7 @@ clean:
 	@if findmnt -rno TARGET | grep -q '^$(BUILD)/'; then \
 		echo "clean: mounts still active under $(BUILD); unmount them first" >&2; exit 1; fi
 	@if [[ -e $(ROOTFS_DIR) || -e $(BUILD)/stage ]]; then sudo rm -rf $(ROOTFS_DIR) $(BUILD)/stage; fi
-	rm -rf $(BUILD) $(OUT)/overlays
+	rm -rf $(BUILD) $(OUT)/overlays $(OUT)/modules
 	rm -f $(OUT)/zImage $(OUT)/kernel.release $(OUT)/*.dtb $(OUT)/u-boot-with-spl.sfp \
 		$(IMAGE) $(IMAGE).xz
 
