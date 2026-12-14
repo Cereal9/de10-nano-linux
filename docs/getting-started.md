@@ -270,9 +270,13 @@ bsp/scripts/flash.sh /dev/sda                            # an image you built
 bsp/scripts/flash.sh /dev/sda de10-nano-v0.1.0.img.xz    # a downloaded one
 ```
 
-`/dev/sda` is an example: use your own device name. `flash.sh` refuses
-anything that isn't a removable disk and never touches the disk your
-system runs from. It shows the device's model and size and writes only
+`/dev/sda` is an example: use your own device name (a placeholder like
+`/dev/sdX` fails with "is not a block device"). With no file given,
+`flash.sh` writes `out/de10-nano.img`, or the `.img.xz` if there's no
+`.img`. It refuses a partition instead of a whole disk, a disk that isn't
+removable (eMMC included), the disk holding `/`, a disk with partitions
+mounted outside `/media`, `/run/media` or `/mnt`, and an image larger
+than the disk. It shows the device's model and size and writes only
 after you type `yes`:
 
 ```
@@ -285,7 +289,8 @@ Type 'yes' to write the image: yes
 >> Done. Remove the card and put it in the DE10-Nano.
 ```
 
-More detail: [flashing.md](flashing.md).
+To change only the FPGA design later, there's no need to reflash: see
+[fpga.md](fpga.md#load-and-test-on-the-board).
 
 ## 4. Connect the board
 
