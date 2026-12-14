@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // lwpio: drive the LEDs and read the switches and buttons of the hw/base
-// FPGA design, through the lightweight HPS-to-FPGA bridge.
+// FPGA design, and the ADC registers of hw/adc, through the lightweight
+// HPS-to-FPGA bridge.
 //
 //   lwpio led <0-255>   set LED[7:0]
 //   lwpio led           show the LED value
@@ -10,6 +11,14 @@
 //                       until Ctrl-C
 //   lwpio msel          show the FPGA's MSEL setting (SW10) and which .rbf
 //                       format it needs; works with no FPGA design loaded
+//   lwpio adc           hw/adc only: check the ADC's ID register, then print
+//                       ADC_IN0 ten times a second until Ctrl-C
+//   lwpio adc div <n>   set the sample period to n cycles of 50 MHz
+//                       (5000 = 10 kHz; the FPGA raises it to at least 134)
+//
+// `lwpio adc` is for bring-up before the kernel driver exists (milestone B
+// step 5). Don't run it while the ltc2308 driver is bound: both would
+// clear STATUS, and the driver would lose its interrupt.
 //
 // Needs root (/dev/mem), a programmed FPGA, and the lightweight bridge
 // enabled (U-Boot's "bridge enable" does this when it loads the .rbf). Reading
@@ -18,6 +27,8 @@
 //
 // Register map (hw/base/soc_system.tcl), each an Avalon PIO, data at +0:
 //   0xFF200000 led_pio, 0xFF200010 sw_pio, 0xFF200020 key_pio
+// hw/adc adds the ADC registers (hw/ip/ltc2308/rtl/ltc2308_regs.v):
+//   0xFF200040 ID, +0x04 CTRL, +0x08 STATUS, +0x0C DIV, +0x10 DATA0
 
 #include <errno.h>
 #include <fcntl.h>
@@ -34,6 +45,19 @@
 #define LED_OFF        0x00u
 #define SW_OFF         0x10u
 #define KEY_OFF        0x20u
+
+// ADC registers, offsets from LW_BRIDGE_BASE
+#define ADC_OFF        0x40u
+#define ADC_ID         (ADC_OFF + 0x00u)
+#define ADC_CTRL       (ADC_OFF + 0x04u)
+#define ADC_STATUS     (ADC_OFF + 0x08u)
+#define ADC_DIV        (ADC_OFF + 0x0Cu)
+#define ADC_DATA0      (ADC_OFF + 0x10u)
+#define ADC_ID_PART    0x2308u		// ID[31:16]
+#define ADC_CTRL_RUN   0x1u
+#define ADC_STATUS_DRDY 0x1u
+#define ADC_STATUS_OVR 0x2u
+#define ADC_CLK_HZ     50000000u
 
 // FPGA manager registers (socfpga.dtsi: fpgamgr@ff706000). STAT bits [7:3]
 // are MSEL[4:0] (Linux drivers/fpga/socfpga.c, SOCFPGA_FPGMGR_STAT_MSEL_*).
@@ -97,7 +121,7 @@ static int check_ready(void)
 static void usage(void)
 {
 	fprintf(stderr,
-		"usage: lwpio led [0-255] | sw | key | watch | msel\n");
+		"usage: lwpio led [0-255] | sw | key | watch | msel | adc [div <n>]\n");
 	exit(2);
 }
 
@@ -141,6 +165,65 @@ static int show_msel(void)
 	return 0;
 }
 
+// hw/adc: poll DATA0 and print it. Waits for STATUS.DRDY (a fresh sample),
+// reads DATA0, then clears DRDY by writing 1 to it.
+static int adc(volatile uint32_t *base, int argc, char **argv)
+{
+	volatile uint32_t *r = base;
+	uint32_t id = r[ADC_ID / 4];
+
+	if ((id >> 16) != ADC_ID_PART) {
+		fprintf(stderr, "lwpio: no ADC at 0x%08x (ID 0x%08x): is hw/adc loaded?\n",
+			LW_BRIDGE_BASE + ADC_ID, id);
+		return 1;
+	}
+	if (argc == 4 && strcmp(argv[2], "div") == 0) {
+		char *end;
+		unsigned long v = strtoul(argv[3], &end, 0);
+
+		if (*end != '\0' || v == 0 || v > 0xffffffu)
+			usage();
+		r[ADC_DIV / 4] = (uint32_t)v;
+	} else if (argc != 2) {
+		usage();
+	}
+
+	uint32_t div = r[ADC_DIV / 4] & 0xffffffu;
+
+	printf("adc: ID 0x%08x (version %u.%u), DIV %u (%.1f Hz), CTRL 0x%x\n",
+	       id, (id >> 8) & 0xffu, id & 0xffu, div, (double)ADC_CLK_HZ / div,
+	       r[ADC_CTRL / 4]);
+	if (argc == 4)
+		return 0;
+
+	r[ADC_CTRL / 4] = ADC_CTRL_RUN;		// sampling on, interrupt off
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	printf("ADC_IN0, 1 mV per count; Ctrl-C to stop\n");
+	while (!stop) {
+		int tries = 0;
+
+		r[ADC_STATUS / 4] = ADC_STATUS_DRDY | ADC_STATUS_OVR;
+		while (!(r[ADC_STATUS / 4] & ADC_STATUS_DRDY) && !stop) {
+			if (++tries > 1000) {		// > 1 s even at the slowest DIV
+				fprintf(stderr, "lwpio: no sample for 1 s (STATUS 0x%x, CTRL 0x%x)\n",
+					r[ADC_STATUS / 4], r[ADC_CTRL / 4]);
+				return 1;
+			}
+			usleep(1000);
+		}
+		if (stop)
+			break;
+		uint32_t raw = r[ADC_DATA0 / 4] & 0xfffu;
+
+		printf("\rraw %4u  %4u mV ", raw, raw);
+		fflush(stdout);
+		usleep(100000);
+	}
+	printf("\n");
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	volatile uint32_t *base;
@@ -173,6 +256,11 @@ int main(int argc, char **argv)
 	} else if (strcmp(argv[1], "key") == 0) {
 		// Buttons are active low; report 1 = pressed.
 		printf("key 0x%x\n", ~*key & 0x3u);
+	} else if (strcmp(argv[1], "adc") == 0) {
+		int ret = adc(base, argc, argv);
+
+		munmap((void *)base, LW_SPAN);
+		return ret;
 	} else if (strcmp(argv[1], "watch") == 0) {
 		uint32_t saved = *led;
 
