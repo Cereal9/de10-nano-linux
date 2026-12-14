@@ -188,8 +188,8 @@ Before going further:
 - With the board powered and nothing on J15, pin 1 to pin 10 read 5 V,
   so the 5 V rail wasn't shorted or damaged.
 
-**Fix.** `docs/pot-wiring.svg` now draws J15 as it sits on the board, and
-`docs/adc-bringup.md` brings the pot up in stages:
+**Fix.** `docs/milestone-b.md` now draws J15 as it sits on the board and
+brings the pot up in stages:
 1. GND and wiper only, so no supply is connected.
 2. 5 V through a 2.2 kΩ resistor at the header end, so a wire on the
    wrong pin draws at most 2.3 mA.

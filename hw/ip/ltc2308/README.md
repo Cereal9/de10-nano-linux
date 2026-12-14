@@ -123,7 +123,7 @@ the 134-cycle minimum period).
   <= 9.0 ns, SDO pin to register <= 2.2 ns, so the SDO round trip is about
   26 ns of the 40 ns window. All four ADC registers sit in the I/O cells.
 - On the board (2026-12-13): `hw/adc` loaded through `de10-overlay`; the
-  LED bar follows the pot on ADC_IN0. See `docs/adc-bringup.md`.
+  LED bar follows the pot on ADC_IN0. See `docs/milestone-b.md`.
 - Step 4 mutation checks: `irq` ignoring `IRQ_EN`, no `DIV` clamp, and a
   `STATUS` clear that wins over a new sample each make `tb_ltc2308_regs`
   fail; allowing a `DIV` shorter than a frame makes `tb_ltc2308_bus` fail

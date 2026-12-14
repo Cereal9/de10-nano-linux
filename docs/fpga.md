@@ -170,7 +170,7 @@ cat /sys/bus/iio/devices/iio:device*/name       # find "ltc2308"
 cat /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw     # 0..4095 = mV
 ```
 
-Wiring, load and every check: [adc-bringup.md](adc-bringup.md).
+Wiring, load and every check: [milestone-b.md](milestone-b.md#on-the-board-wiring-and-tests).
 
 ## Load and test on the board
 
