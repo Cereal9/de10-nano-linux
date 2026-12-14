@@ -61,6 +61,15 @@ for b in /sys/class/fpga_bridge/*; do
 	[[ -e $b/name ]] && f "bridge_$(cat "$b/name")" "$(cat "$b/state")"
 done
 f leds "$(ls /sys/class/leds 2>/dev/null | grep -c '^de10:' || true)"
+# hw/adc: the IIO device the ltc2308 driver registers, and one reading
+# (in_voltage0_raw is world-readable; a read takes one interrupt).
+adc=
+for d in /sys/bus/iio/devices/iio:device*; do
+	[ "$(cat "$d/name" 2>/dev/null)" = ltc2308 ] && adc=$d
+done
+f adc_dev "$adc"
+f adc_raw "$( [ -n "$adc" ] && cat "$adc/in_voltage0_raw" 2>&1)"
+f adc_overlay "$( [ -d /sys/kernel/config/device-tree/overlays/adc ] && echo applied)"
 EOF
 remote "dpkg-query -W -f '\${Package} \${Version} \${Architecture}\n' | LC_ALL=C sort" >"$work/packages"
 
@@ -134,6 +143,16 @@ if [[ $fpga == operating ]]; then
 		result PASS "hw/base LEDs" "$leds LEDs in /sys/class/leds (overlay loaded)"
 	else
 		result INFO "hw/base LEDs" "no de10:* LEDs (overlay not loaded, see docs/fpga.md)"
+	fi
+	if [[ $(get adc_overlay) == applied ]]; then
+		raw=$(get adc_raw)
+		if [[ -z $(get adc_dev) ]]; then
+			result FAIL "hw/adc ADC" "overlay applied but no ltc2308 IIO device (driver loaded? dmesg | grep ltc2308)"
+		elif [[ $raw =~ ^[0-9]+$ ]] && ((raw <= 4095)); then
+			result PASS "hw/adc ADC" "in_voltage0_raw = $raw ($raw mV)"
+		else
+			result FAIL "hw/adc ADC" "in_voltage0_raw: ${raw:-no value}"
+		fi
 	fi
 else
 	result INFO "FPGA" "not configured (fpga0: ${fpga:-missing}); no .rbf on /boot"
