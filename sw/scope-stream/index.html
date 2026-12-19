@@ -1,0 +1,195 @@
+<!DOCTYPE html>
+<!-- SPDX-License-Identifier: GPL-2.0-only -->
+<!-- The live scope page (milestone C step C6). Built into scope-stream, which
+     serves it and sends one WebSocket frame per screen update; the frame
+     format is described at the top of scope-stream.c. -->
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>DE10-Nano scope</title>
+<style>
+  :root { color-scheme: dark; --bg: #0d1117; --panel: #161b22; --fg: #c9d1d9;
+          --dim: #8b949e; --grid: #21262d; --axis: #30363d; --trace: #3fb950;
+          --trig: #d29922; --bad: #f85149; }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--fg);
+         font: 14px/1.4 system-ui, sans-serif; }
+  header { display: flex; flex-wrap: wrap; gap: 6px 18px; align-items: center;
+           padding: 8px 12px; background: var(--panel); }
+  header h1 { font-size: 15px; margin: 0 8px 0 0; }
+  label { color: var(--dim); }
+  select, input { background: var(--bg); color: var(--fg); border: 1px solid var(--axis);
+                  border-radius: 4px; padding: 2px 4px; font: inherit; }
+  input[type=number] { width: 6em; }
+  #plotwrap { position: relative; padding: 8px 12px; }
+  canvas { width: 100%; height: calc(100vh - 120px); min-height: 300px;
+           display: block; background: var(--bg); }
+  #stats { display: flex; flex-wrap: wrap; gap: 4px 22px; padding: 4px 12px 8px;
+           font: 13px ui-monospace, monospace; color: var(--dim); }
+  #stats b { color: var(--fg); font-weight: 600; }
+  .bad b { color: var(--bad) !important; }
+  #conn.bad { color: var(--bad); }
+</style>
+</head>
+<body>
+<header>
+  <h1>DE10-Nano scope</h1>
+  <span><label for="tb">Time/div</label>
+    <select id="tb"></select></span>
+  <span><label for="rate">Sample rate</label>
+    <select id="rate">
+      <option value="10000">10 kHz</option>
+      <option value="50000">50 kHz</option>
+      <option value="100000" selected>100 kHz</option>
+      <option value="200000">200 kHz</option>
+      <option value="373134">373 kHz</option>
+    </select></span>
+  <span><label for="trig">Trigger</label>
+    <select id="trig"><option value="1">rising edge</option><option value="0">free run</option></select>
+    <label for="level">at</label>
+    <input id="level" type="number" min="0" max="4095" step="10" value="2048"> mV</span>
+  <span id="conn">connecting…</span>
+</header>
+<div id="plotwrap"><canvas id="plot"></canvas></div>
+<div id="stats">
+  <span>rate <b id="s_rate">–</b></span>
+  <span>frames <b id="s_fps">–</b></span>
+  <span id="lostbox">lost <b id="s_lost">–</b></span>
+  <span>samples <b id="s_total">–</b></span>
+  <span>board CPU <b id="s_cpu">–</b></span>
+  <span>scope-stream <b id="s_self">–</b></span>
+  <span>skipped frames <b id="s_skip">–</b></span>
+  <span id="s_trig"></span>
+</div>
+<script>
+"use strict";
+// Volts are 12-bit codes, 1 mV each (LTC2308, 0 to 4.096 V). 10 divisions across.
+const DIVS_X = 10, DIVS_Y = 8, FULL_MV = 4096;
+const TB = [10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6, 1e-3, 2e-3, 5e-3,
+            10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3, 1];
+const $ = id => document.getElementById(id);
+const canvas = $("plot"), ctx = canvas.getContext("2d");
+let ws = null, last = null, rateSet = 100000, fpsCount = 0, fpsShown = 0;
+
+function fmtTime(s) {
+  if (s >= 1) return s + " s";
+  if (s >= 1e-3) return +(s * 1e3).toPrecision(3) + " ms";
+  return +(s * 1e6).toPrecision(3) + " µs";
+}
+for (const t of TB) {
+  const o = document.createElement("option");
+  o.value = t; o.textContent = fmtTime(t);
+  if (t === 1e-3) o.selected = true;
+  $("tb").appendChild(o);
+}
+
+function send(cmd) { if (ws && ws.readyState === 1) ws.send(cmd); }
+function sendSettings() {
+  // Samples per screen = rate * time/div * 10 divisions.
+  const spp = Math.max(16, Math.round(rateSet * $("tb").value * DIVS_X));
+  send("tb " + spp);
+  send("cols " + Math.min(4096, canvas.width - 2));
+  send("trig " + $("trig").value);
+  send("level " + $("level").value);
+}
+$("tb").onchange = sendSettings;
+$("trig").onchange = sendSettings;
+$("level").onchange = sendSettings;
+$("rate").onchange = () => { send("rate " + $("rate").value); };
+
+function resize() {
+  const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
+  canvas.width = Math.round(r.width * d);
+  canvas.height = Math.round(r.height * d);
+  sendSettings();
+  draw();
+}
+window.addEventListener("resize", resize);
+
+function draw() {
+  const W = canvas.width, H = canvas.height, d = window.devicePixelRatio || 1;
+  const css = getComputedStyle(document.documentElement);
+  const c = n => css.getPropertyValue(n).trim();
+  ctx.fillStyle = c("--bg"); ctx.fillRect(0, 0, W, H);
+
+  // Grid: 10 x 8 divisions, labels in volts.
+  ctx.lineWidth = 1;
+  ctx.strokeStyle = c("--grid");
+  ctx.beginPath();
+  for (let i = 1; i < DIVS_X; i++) { const x = Math.round(i * W / DIVS_X) + 0.5; ctx.moveTo(x, 0); ctx.lineTo(x, H); }
+  for (let i = 1; i < DIVS_Y; i++) { const y = Math.round(i * H / DIVS_Y) + 0.5; ctx.moveTo(0, y); ctx.lineTo(W, y); }
+  ctx.stroke();
+  ctx.strokeStyle = c("--axis");
+  ctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+  ctx.fillStyle = c("--dim");
+  ctx.font = (11 * d) + "px ui-monospace, monospace";
+  for (let i = 0; i <= DIVS_Y; i++)
+    ctx.fillText((FULL_MV * (DIVS_Y - i) / DIVS_Y / 1000).toFixed(3) + " V", 4 * d,
+                 Math.min(H - 4 * d, Math.max(12 * d, i * H / DIVS_Y - 3 * d)));
+  if (!last) return;
+
+  const y = mv => H - 1 - mv * (H - 2) / (FULL_MV - 1);
+  // Trigger level and point.
+  if (last.flags & 4) {
+    ctx.strokeStyle = c("--trig"); ctx.setLineDash([4 * d, 4 * d]);
+    ctx.beginPath(); ctx.moveTo(0, y(last.level) + 0.5); ctx.lineTo(W, y(last.level) + 0.5); ctx.stroke();
+    if (last.flags & 1) {
+      const x = last.pre / last.spp * W;
+      ctx.beginPath(); ctx.moveTo(x, 0); ctx.lineTo(x, H); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+  }
+  // Trace: one vertical stroke per column from min to max, joined to the
+  // next column so a slow signal draws as a line.
+  const n = last.cols, mm = last.mm;
+  ctx.strokeStyle = c("--trace"); ctx.lineWidth = Math.max(1, d);
+  ctx.beginPath();
+  for (let i = 0; i < n; i++) {
+    const x = (i + 0.5) * W / n, lo = y(mm[2 * i]), hi = y(mm[2 * i + 1]);
+    if (i === 0) ctx.moveTo(x, lo); else ctx.lineTo(x, lo);
+    ctx.lineTo(x, hi);
+  }
+  ctx.stroke();
+}
+
+function onFrame(buf) {
+  const h = new Uint32Array(buf, 0, 16);
+  if (h[0] !== 0x31504353) return;
+  last = { rate: h[2], spp: h[3], cols: h[4], flags: h[5], level: h[6], lost: h[7],
+           total: h[8] + h[9] * 4294967296, self: h[10] / 10, cpu: h[11] / 10,
+           skipped: h[12], rateSet: h[13], pre: h[14],
+           mm: new Uint16Array(buf, 64, 2 * h[4]) };
+  fpsCount++;
+  if (last.rateSet && last.rateSet !== rateSet) {
+    rateSet = last.rateSet;
+    sendSettings();		// keep time/div right at the new rate
+  }
+  $("s_rate").textContent = (last.rate / 1000).toFixed(1) + " ksps";
+  $("s_lost").textContent = last.lost;
+  $("lostbox").className = last.lost ? "bad" : "";
+  $("s_total").textContent = last.total.toLocaleString("en");
+  $("s_cpu").textContent = last.cpu.toFixed(1) + "%";
+  $("s_self").textContent = last.self.toFixed(1) + "% of a core";
+  $("s_skip").textContent = last.skipped;
+  $("s_trig").textContent = (last.flags & 4) ? ((last.flags & 1) ? "triggered" : "auto (no edge)") : "free run";
+  if (last.flags & 2) $("s_trig").textContent += ", PATTERN data";
+  draw();
+}
+setInterval(() => { fpsShown = fpsCount; fpsCount = 0; $("s_fps").textContent = fpsShown + "/s"; }, 1000);
+
+function connect() {
+  ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");
+  ws.binaryType = "arraybuffer";
+  ws.onopen = () => { $("conn").textContent = "connected"; $("conn").className = ""; sendSettings(); };
+  ws.onmessage = e => { if (e.data instanceof ArrayBuffer) onFrame(e.data); };
+  ws.onclose = () => {
+    $("conn").textContent = "disconnected, retrying…"; $("conn").className = "bad";
+    setTimeout(connect, 1000);
+  };
+}
+resize();
+connect();
+</script>
+</body>
+</html>

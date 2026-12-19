@@ -259,14 +259,14 @@ FPGA_RBF        := $(OUT)/fpga/$(FPGA_DESIGN).rbf
 .PHONY: fpga
 fpga: $(FPGA_RBF)
 
-$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/* hw/ip/*/rtl/*.v) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
+$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/* hw/ip/*/rtl/*.v hw/ip/*/rtl/*.tcl) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
 	QUARTUS_ROOTDIR=$(QUARTUS_ROOTDIR) RBF_COMPRESS=$(RBF_COMPRESS) \
 		$(SCRIPTS)/build-fpga.sh hw/$(FPGA_DESIGN) $(BUILD)/fpga/$(FPGA_DESIGN) $@
 
 # ---------------------------------------------------------------------------
 # Board tools (sw/). Static, so they don't depend on the board's glibc.
 
-SW_TOOLS := $(OUT)/sw/lwpio
+SW_TOOLS := $(OUT)/sw/lwpio $(OUT)/sw/seqcheck $(OUT)/sw/scope-stream
 
 .PHONY: sw
 sw: $(SW_TOOLS)
@@ -276,6 +276,9 @@ $(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
 	@mkdir -p $(@D)
 	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $<
 	$(CROSS_COMPILE)strip $@
+
+# scope-stream has its web page built in (.incbin of the file below).
+$(OUT)/sw/scope-stream: sw/scope-stream/index.html
 
 # ---------------------------------------------------------------------------
 # SD card image
@@ -339,7 +342,7 @@ sim:
 wave:
 	@[[ -n "$(TB)" ]] || { echo "usage: make wave TB=<testbench, e.g. tb_tick_gen>" >&2; exit 1; }
 	@[[ -f $(SIM_BUILD)/$(TB).vcd ]] || { echo "no $(SIM_BUILD)/$(TB).vcd: run make sim first" >&2; exit 1; }
-	@gtkw=$$(ls hw/ip/*/tb/$(TB).gtkw 2>/dev/null | head -1); \
+	@gtkw='$(firstword $(wildcard hw/ip/*/tb/$(TB).gtkw))'; \
 	echo "gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw"; \
 	gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw >/dev/null 2>&1 &
 
