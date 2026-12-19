@@ -11,6 +11,8 @@
 # name. A testbench passes if it prints a line "PASS" and no line starting
 # with "FAIL" (see hw/sim/sim.vh). Output per testbench, in BUILD_DIR:
 # <name>.vvp, <name>.log and <name>.vcd (the waveform, for `make wave`).
+# +outdir=BUILD_DIR tells a testbench where to put other output files (such
+# as tb_scope_frame's picture).
 set -euo pipefail
 
 top=$(cd "$(dirname "$0")/../.." && pwd)
@@ -48,7 +50,7 @@ for tb in "$@"; do
 	fi
 	# vvp's exit status isn't reliable for $fatal or a hung testbench that
 	# reaches $finish some other way, so judge by the output.
-	vvp -n "$build/$name.vvp" "+vcd=$build/$name.vcd" >>"$log" 2>&1 || true
+	vvp -n "$build/$name.vvp" "+vcd=$build/$name.vcd" "+outdir=$build" >>"$log" 2>&1 || true
 	if grep -qx PASS "$log" && ! grep -q '^FAIL' "$log"; then
 		echo "PASS  $name"
 		passed=$((passed + 1))
