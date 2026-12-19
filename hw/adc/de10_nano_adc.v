@@ -3,11 +3,14 @@
 // register block for Linux (milestone B step 4), an LED bar graph (step 3),
 // and adc_stream, which keeps every sample in a FIFO and writes them into a
 // ring buffer in DDR by DMA, through the FPGA-to-HPS bridge (milestone C),
-// and the HDMI video path, colour bars at 640x480 for now (milestone F).
+// and the HDMI scope screen at 640x480: the live ADC_IN0 waveform drawn by
+// the FPGA over a graticule (milestone F).
 //
 //   SW0 up:   LED[7:0] show ADC_IN0 as a bar, 0.512 V per LED
 //             (0 V: all off, >= 3.84 V: all 8 on)
 //   SW0 down: LED[7:0] belong to led_pio, exactly as in hw/base
+//   SW[3:1]:  scope timebase, 2^SW[3:1] samples a screen column (1 to 128);
+//             at the 10 kHz default one screen is 64 ms to 8.2 s
 //
 // The ADC samples ADC_IN0 from power-up at 10 kHz (CTRL.RUN and DIV reset
 // to that), so the bar works with no software. Linux can change the rate or
@@ -24,20 +27,27 @@
 //                          │ led_pio                                                   v
 //                          └──────────────────────────────────────────────────────> SW0 mux ──> LED
 //
-// Video (milestone F1), a clock domain of its own, nothing shared with the
-// rest yet:
+// Video (milestone F), on its own pixel clock. The scope screen (F3): the
+// same sample stream goes to scope_capture, which keeps one screen of
+// {max, min} columns, and scope_frame_buf carries them across to the
+// pixel clock, where scope_render draws them (hw/ip/video/README.md):
 //
-//   FPGA_CLK1_50 ─> PLL ─> pix_clk 25.175 MHz ─┬─> video_timing ─x, DE, syncs─> colour_bars ─> HDMI_TX_D/DE/HS/VS
-//                    │ locked                  │
-//                    └──> reset_sync ─pix_rst_n┘   DDIO, inverted ─> HDMI_TX_CLK
+//   50 MHz                                          │ pix_clk 25.175 MHz
+//   sample, valid ─> scope_capture ─columns─> scope_frame_buf ─> scope_render ─> HDMI_TX_D/DE/HS/VS
+//   SW[3:1] ─2 FFs─> ^ (timebase)                   │   ^ swap         ^ x, y, DE, syncs
+//                                                   │   └──────── video_timing
+//
+//   FPGA_CLK1_50 ─> PLL ─> pix_clk ─┬─> video_timing, scope_render, read side of the buffer
+//                    │ locked       │
+//                    └──> reset_sync ─pix_rst_n     DDIO, inverted ─> HDMI_TX_CLK
 //
 // The ADV7513 samples the pixel bus on the rising edge of HDMI_TX_CLK. The
 // bus changes on pix_clk's rising edge, so HDMI_TX_CLK is pix_clk inverted
 // (made by a DDIO output register, so it leaves the chip like the data):
 // the chip samples in the middle of each pixel, half a period (about 20 ns)
 // from either change, against the 1 ns setup and 0.7 ns hold it needs.
-// The ADV7513 is still powered down until Linux sets it up (F2), so this
-// drives the pins but shows nothing yet.
+// The ADV7513 is powered down until Linux sets it up (F2, driver
+// adv7513-scope), so the screen stays dark until then.
 //
 // The HPS_DDR3_* pins are dedicated HPS pins, as in hw/base.
 module de10_nano_adc (
@@ -58,6 +68,10 @@ module de10_nano_adc (
 	output wire        HDMI_TX_DE,
 	output wire        HDMI_TX_HS,
 	output wire        HDMI_TX_VS,
+	// ADV7513 control side: I2C to its registers, and its interrupt
+	inout  wire        HDMI_I2C_SCL,
+	inout  wire        HDMI_I2C_SDA,
+	input  wire        HDMI_TX_INT,  // open drain, low = interrupt
 
 	output wire [14:0] HPS_DDR3_ADDR,
 	output wire [2:0]  HPS_DDR3_BA,
@@ -85,6 +99,11 @@ module de10_nano_adc (
 	wire        adc_run;			// CTRL.RUN, from adc_regs
 	wire [23:0] adc_div;			// DIV, from adc_regs
 	wire [7:0]  bar;
+	wire        i2c_sda_in, i2c_scl_in, i2c_sda_oe, i2c_scl_oe;
+	reg  [1:0]  int_sync = 2'b00;		// HDMI_TX_INT, two flip-flops
+	reg  [2:0]  tbase_s0 = 3'd0;		// SW[3:1], two flip-flops
+	reg  [2:0]  tbase_s1 = 3'd0;
+	wire        hdmi_int = int_sync[1];
 
 	soc_system u0 (
 		.clk_clk            (clk),
@@ -104,6 +123,13 @@ module de10_nano_adc (
 		.stream_sample      (sample),
 		.stream_sample_ch   (sample_ch),
 		.stream_valid       (valid),
+
+		// HDMI control (milestone F2): I2C to the ADV7513, and its INT
+		.hdmi_i2c_sda_in    (i2c_sda_in),
+		.hdmi_i2c_scl_in    (i2c_scl_in),
+		.hdmi_i2c_sda_oe    (i2c_sda_oe),
+		.hdmi_i2c_scl_oe    (i2c_scl_oe),
+		.hdmi_int_export    (hdmi_int),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),
@@ -160,6 +186,25 @@ module de10_nano_adc (
 	// LEDs (no register uses it), so a glitch while it moves is invisible.
 	assign LED = SW[0] ? bar : led_pio;
 
+	// --- HDMI control (milestone F2) ----------------------------------------
+
+	// I2C is open drain: the core never drives a 1. When it wants a 0 it
+	// turns the pin's output on (oe = 1) with a 0 on it; otherwise the pin
+	// floats and the pull-up resistors make it 1. The core reads the pins
+	// back, which is how it sees the ADV7513's ACK and data, and its own
+	// SCL (so a slave holding SCL low would stretch the clock).
+	assign HDMI_I2C_SDA = i2c_sda_oe ? 1'b0 : 1'bz;
+	assign HDMI_I2C_SCL = i2c_scl_oe ? 1'b0 : 1'bz;
+	assign i2c_sda_in   = HDMI_I2C_SDA;
+	assign i2c_scl_in   = HDMI_I2C_SCL;
+
+	// INT is low while the ADV7513 has an interrupt pending. It comes from
+	// outside the clock domain, so two flip-flops take it in before the
+	// PIO sees it, inverted so that 1 means "interrupt" (a level-high
+	// interrupt is what the PIO and gpio-altera handle).
+	always @(posedge clk)
+		int_sync <= {int_sync[0], ~HDMI_TX_INT};
+
 	// --- Video -------------------------------------------------------------
 
 	// Pixel clock: 25.175 MHz from 50 MHz, fractional PLL (the integer
@@ -192,29 +237,76 @@ module de10_nano_adc (
 		.rst_n  (pix_rst_n)
 	);
 
-	wire [11:0] vx;
+	wire [11:0] vx, vy;
 	wire        v_de, v_hs, v_vs;
 
 	video_timing u_timing (			// 640x480 at 60 Hz, the defaults
 		.clk         (pix_clk),
 		.rst_n       (pix_rst_n),
 		.x           (vx),
-		.y           (),
+		.y           (vy),
 		.de          (v_de),
 		.hsync       (v_hs),
 		.vsync       (v_vs),
 		.frame_start ()
 	);
 
+	// --- Scope screen (milestone F3) ----------------------------------------
+
+	// Timebase switches: asynchronous, so two flip-flops before use. A
+	// switch caught mid-move gives one odd value for one sweep at most
+	// (scope_capture takes shift once a sweep).
+	always @(posedge clk) begin
+		tbase_s0 <= SW[3:1];
+		tbase_s1 <= tbase_s0;
+	end
+
+	wire        col_we, sweep_done, buf_ready;
+	wire [9:0]  col_w, col_r;
+	wire [23:0] col_wdata, col_rdata;
+
+	scope_capture u_capture (		// trigger: rising through 2048
+		.clk        (clk),
+		.rst_n      (rst_n),
+		.sample     (sample),
+		.valid      (valid),
+		.shift      (tbase_s1),
+		.ready      (buf_ready),
+		.wr_en      (col_we),
+		.wr_col     (col_w),
+		.wr_data    (col_wdata),
+		.sweep_done (sweep_done)
+	);
+
+	// Banks swap on the first line of vertical blanking, after the last
+	// visible pixel has been read.
+	scope_frame_buf u_frame (
+		.wclk   (clk),
+		.wrst_n (rst_n),
+		.we     (col_we),
+		.waddr  (col_w),
+		.wdata  (col_wdata),
+		.done   (sweep_done),
+		.ready  (buf_ready),
+		.rclk   (pix_clk),
+		.rrst_n (pix_rst_n),
+		.raddr  (col_r),
+		.rdata  (col_rdata),
+		.swap   (vy == 12'd480 && vx == 12'd0)
+	);
+
 	// Its output registers drive the pins directly (FAST_OUTPUT_REGISTER
 	// in the .qsf puts them in the I/O cells).
-	colour_bars u_bars (
+	scope_render u_render (
 		.clk      (pix_clk),
 		.rst_n    (pix_rst_n),
 		.x        (vx),
+		.y        (vy),
 		.de_in    (v_de),
 		.hsync_in (v_hs),
 		.vsync_in (v_vs),
+		.rd_addr  (col_r),
+		.rd_data  (col_rdata),
 		.rgb      (HDMI_TX_D),
 		.de       (HDMI_TX_DE),
 		.hsync    (HDMI_TX_HS),

@@ -23,7 +23,9 @@ set_global_assignment -name VERILOG_FILE ip/common/rtl/bar_graph.v
 set_global_assignment -name VERILOG_FILE ip/ltc2308/rtl/ltc2308_fsm.v
 set_global_assignment -name VERILOG_FILE ip/ltc2308/rtl/ltc2308_ctrl.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/video_timing.v
-set_global_assignment -name VERILOG_FILE ip/video/rtl/colour_bars.v
+set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_capture.v
+set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_frame_buf.v
+set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_render.v
 set_global_assignment -name QIP_FILE soc_system/synthesis/soc_system.qip
 set_global_assignment -name SDC_FILE de10_nano_adc.sdc
 
@@ -113,3 +115,14 @@ set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_D[*]
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_DE
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_HS
 set_instance_assignment -name FAST_OUTPUT_REGISTER ON -to HDMI_TX_VS
+
+# --- ADV7513 control side (milestone F2): I2C and INT, same pins as the
+# HDMI_TX demo. The board has pull-ups (the demo drives SDA open drain
+# with none in the FPGA); the FPGA's weak pull-ups are added anyway.
+set_location_assignment PIN_U10  -to HDMI_I2C_SCL
+set_location_assignment PIN_AA4  -to HDMI_I2C_SDA
+set_location_assignment PIN_AF11 -to HDMI_TX_INT
+set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to HDMI_I2C_*
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_I2C_SCL
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_I2C_SDA
+set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_TX_INT

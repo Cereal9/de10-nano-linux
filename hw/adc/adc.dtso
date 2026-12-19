@@ -13,6 +13,9 @@
  *                     /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw,
  *                     and (milestone C) every sample through the IIO
  *                     buffer, /dev/iio:deviceN
+ *      - HDMI      -> (milestone F) I2C bus i2c-altera with the ADV7513 at
+ *                     0x39, set up on every plug-in by adv7513-scope:
+ *                     /sys/bus/i2c/devices/<bus>-0039/
  *
  * With SW0 up the LEDs show ADC_IN0 straight from the FPGA, whatever Linux
  * writes to them.
@@ -27,7 +30,8 @@
  *
  * Addresses follow hw/adc/soc_system.tcl: PIOs at 0x00, 0x10, 0x20 on the
  * lightweight HPS-to-FPGA bridge (0xFF200000). The keys are polled because
- * the PIOs have no interrupt line in this design.
+ * those PIOs have no interrupt line in this design; only hdmi_int_pio
+ * (0x30) has one.
  */
 
 /dts-v1/;
@@ -36,6 +40,7 @@
 #include <dt-bindings/gpio/gpio.h>
 #include <dt-bindings/input/input.h>
 #include <dt-bindings/interrupt-controller/arm-gic.h>
+#include <dt-bindings/interrupt-controller/irq.h>
 
 &{/soc/base_fpga_region} {
 	/*
@@ -77,6 +82,60 @@
 		gpio-controller;
 		#gpio-cells = <2>;
 		gpio-line-names = "KEY0", "KEY1";
+	};
+
+	/*
+	 * HDMI control (milestone F2, docs/milestone-f.md). The ADV7513's I2C
+	 * and INT pins go to the FPGA, so Linux reaches the chip through:
+	 *
+	 *   hdmi_i2c      Intel's Avalon I2C master at 0xC0, driver i2c-altera
+	 *                 (module), interrupt f2h_irq0[2] = SPI 42
+	 *   hdmi_int_pio  1-bit input PIO at 0x30 holding the ADV7513's INT,
+	 *                 inverted in the FPGA (1 = interrupt pending); its own
+	 *                 level interrupt on f2h_irq0[3] = SPI 43, and an
+	 *                 interrupt controller for the one line (gpio-altera)
+	 *   adv7513@39    the transmitter (0x72 as an 8-bit address, PD/AD
+	 *                 low), driver drivers/adv7513/adv7513_scope.c
+	 *
+	 * fpga_clk50 tells i2c-altera the clock the core runs on, to set the
+	 * SCL divider: FPGA_CLK1_50, 50 MHz.
+	 */
+	fpga_clk50: clock-50000000 {
+		compatible = "fixed-clock";
+		#clock-cells = <0>;
+		clock-frequency = <50000000>;
+	};
+
+	hdmi_int_pio: gpio@ff200030 {
+		compatible = "altr,pio-1.0";
+		reg = <0xff200030 0x10>;
+		altr,ngpio = <1>;
+		gpio-controller;
+		#gpio-cells = <2>;
+		gpio-line-names = "HDMI_INT";
+		interrupt-parent = <&intc>;
+		interrupts = <GIC_SPI 43 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-controller;
+		#interrupt-cells = <2>;
+		altr,interrupt-type = <IRQ_TYPE_LEVEL_HIGH>;
+	};
+
+	hdmi_i2c: i2c@ff2000c0 {
+		compatible = "altr,softip-i2c-v1.0";
+		reg = <0xff2000c0 0x40>;
+		interrupt-parent = <&intc>;
+		interrupts = <GIC_SPI 42 IRQ_TYPE_LEVEL_HIGH>;
+		clocks = <&fpga_clk50>;
+		clock-frequency = <100000>;
+		fifo-size = <4>;
+		#address-cells = <1>;
+		#size-cells = <0>;
+
+		hdmi_tx: hdmi-tx@39 {
+			compatible = "de10,adv7513-scope";
+			reg = <0x39>;
+			interrupts-extended = <&hdmi_int_pio 0 IRQ_TYPE_LEVEL_HIGH>;
+		};
 	};
 
 	/*

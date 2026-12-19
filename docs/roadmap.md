@@ -38,7 +38,7 @@ and the kernel source, before any code.
 | B | Custom peripheral | Read the pot from Linux through your own Verilog block and kernel driver | Done 2026-12-14 (not yet released: that's D) |
 | C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | In progress: C1–C6 done 2026-12-19, knob-to-screen delay to measure ([milestone-c.md](milestone-c.md)) |
 | E | Accelerator | FFT and filter in the FPGA on the live stream; spectrum view; benchmark against the ARM | Not started |
-| F | HDMI display | The FPGA draws the waveform and spectrum on a monitor | In progress: F1 done 2026-12-19 ([milestone-f.md](milestone-f.md)) |
+| F | HDMI display | The FPGA draws the waveform and spectrum on a monitor | In progress: F1 to F3 done 2026-12-19, the live waveform on a monitor ([milestone-f.md](milestone-f.md)) |
 | D | Release v0.2.0 | The scope so far as a documented release: web plot, FPGA spectrum and HDMI screen | After E and F |
 | G | Product v1.0 | Everything together: trigger, controls, analog front end, polish, release | Not started |
 | H | Camera (after v1.0) | A second front end: camera frames through the same DMA, driver and HDMI path | Later |

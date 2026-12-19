@@ -1,7 +1,10 @@
 # Milestone F plan: HDMI display
 
 **Status: in progress.** F1 is done in simulation and in the build
-([F1 results](#f1-results)); next is F2, first light on a monitor.
+([F1 results](#f1-results)); F2, first light, and F3, the live waveform
+over a grid, are done on the board ([F2 results](#f2-results),
+[F3 results](#f3-results)). F4 (the spectrum) waits for E; F5 (text)
+and F6 (higher resolution) come next.
 
 Goal: a monitor plugged into the board's HDMI port shows the scope
 screen, drawn by the FPGA: first colour bars, then a grid and the live
@@ -44,10 +47,10 @@ shows anything:
 
 | Step | | Done | Evidence |
 |---|---|---|---|
-| F0 | Plan | | This file, to review |
+| F0 | Plan | 2026-12-19 | This file; accepted when F1 started |
 | F1 | Video timing and colour bars | 2026-12-19 | `make sim` 21 passed, 13 of 13 mutations caught, timing met with the HDMI bus constrained ([F1 results](#f1-results)) |
-| F2 | I2C controller and `adv7513` driver | | |
-| F3 | Grid and waveform | | |
+| F2 | I2C controller and `adv7513-scope` driver | 2026-12-19 | Colour bars on the monitor in the right order; replugging brings them back with no command; sysfs `connected 1`, `vic 1`. Needed a fix to mainline `i2c-altera` ([F2 results](#f2-results)) |
+| F3 | Grid and waveform | 2026-12-19 | The trace follows the pot on the monitor over the grid; `make sim` 25 passed, 18 of 18 mutations caught; timing met ([F3 results](#f3-results)) |
 | F4 | Spectrum view (needs E) | | |
 | F5 | Text layer | | |
 | F6 | Higher resolution | | |
@@ -75,7 +78,7 @@ pinned kernel source.
 | Detected input mode (CEA VIC) in `0x3E[7:2]`: 1 for 640×480 at 60 Hz. A cheap check that our timing is right | PG 4.3, `0x3E` |
 | The demo resets its whole sequence whenever INT goes low, which is how it handles plug-in | Demo `I2C_HDMI_Config.v` |
 | Quartus Lite 25.1 has Intel's Avalon I2C (Master) core, `altera_avalon_i2c` | `~/altera_lite/25.1std/ip/altera/altera_avalon_i2c` |
-| Mainline driver for that core: `i2c-altera`, compatible `altr,softip-i2c-v1.0`; needs `reg`, `interrupts`, `clocks`; optional `clock-frequency`. **Not enabled** in our kernel config (`# CONFIG_I2C_ALTERA is not set`) | `drivers/i2c/busses/i2c-altera.c`; binding `i2c-altera.txt`; `out/build/linux/.config` |
+| Mainline driver for that core: `i2c-altera`, compatible `altr,softip-i2c-v1.0`; needs `reg`, `interrupts`, `clocks`; optional `clock-frequency`. Was not enabled in our kernel config; F2 builds it as a module | `drivers/i2c/busses/i2c-altera.c`; binding `i2c-altera.txt`; `out/build/linux/.config` |
 | Mainline also has a DRM driver for this chip (`adv7511`, compatible `adi,adv7513`). It expects a DRM display pipeline we don't have, so we use our own compatible and don't build it | `drivers/gpu/drm/bridge/adv7511/` |
 | 640×480 at 60 Hz (VESA, CEA VIC 1): pixel clock 25.175 MHz (25.2 also used), 800×525 total, HS 96 px after a 16 px front porch, VS 2 lines after 10, both sync pulses active low | VESA DMT / CEA-861; Terasic's `vpg.v` uses the same numbers (it counts sync first, so its offsets differ) |
 
@@ -83,12 +86,16 @@ Still to check before F1/F2 (written here so they don't get lost):
 
 - ~~the PLL settings for 25.175 MHz~~: answered in F1, a fractional PLL
   gives a 39.718 ns period, 25.177 MHz (Terasic's demo uses 25.000);
-- the exact `0x15`/`0x16`/`0x18` values for RGB 4:4:4, 8 bits a colour,
-  separate syncs, from PG 4.3.2 tables 15 and 16, not just the demo's;
-- whether the board has a pull-up on `HDMI_TX_INT` or the FPGA's weak
-  pull-up is needed (schematic);
-- the `altera_avalon_i2c` core's parameters (FIFO depth, its open-drain
-  outputs: the top level needs the tri-state buffers).
+- ~~the exact `0x15`/`0x16`/`0x18` values~~: answered in F2 from PG
+  tables 15 and 16: `0x15[3:0]` = 0 (input ID 0, R on `D[23:16]`, G on
+  `D[15:8]`, B on `D[7:0]`), `0x16` = 0x30, `0x18[7]` = 0. The demo's
+  `0x15` = 0x20 differs only in `[7:4]`, the I2S sample rate;
+- ~~pull-ups on I2C and `HDMI_TX_INT`~~: not checked in the schematic.
+  F2 turns on the FPGA's weak pull-ups on all three pins, and the bus
+  and interrupt work with them;
+- ~~the `altera_avalon_i2c` core's parameters~~: answered in F2, 4-entry
+  FIFOs and `sda_in`/`scl_in`/`sda_oe`/`scl_oe` ports, so the top level
+  makes the pins open drain.
 
 ## Design choices
 
@@ -117,8 +124,8 @@ Still to check before F1/F2 (written here so they don't get lost):
    tests (`seqcheck`, `dma-bringup.sh`) are rerun after each build to
    prove nothing broke.
 5. **Small blocks with their own testbenches, then the top**, as in B
-   and C: `video_timing.v`, `colour_bars.v`, later `trace_buffer.v` and
-   `draw.v`.
+   and C: `video_timing.v`, `colour_bars.v`, then (F3)
+   `scope_capture.v`, `scope_frame_buf.v` and `scope_render.v`.
 
 ## Steps
 
@@ -193,8 +200,9 @@ screen would stay dark until F2.
 - Kernel: `CONFIG_I2C_ALTERA=m` in the config fragment.
 - Overlay: the I2C controller node, and the ADV7513 under it at 0x39.
 - `drivers/adv7513/`: probe, interrupt, sysfs, the register table.
-- Bring-up order on the board: `i2cdetect` sees 0x39 before the driver
-  exists, then the driver.
+- Bring-up order on the board: the bus first (the driver's probe
+  reads the chip ID, since the rootfs has no `i2c-tools`), then the
+  driver.
 
 **Done when** colour bars show on the monitor; unplugging and plugging
 the cable back brings them back with no command; sysfs reports the
@@ -202,11 +210,109 @@ monitor and VIC 1.
 
 **This is when the monitor is needed.**
 
+#### F2 results
+
+Done on the board on 2026-12-19, with the monitor on the board's HDMI
+port (HDMI, not DVI: `dvi=0` worked).
+
+| What | Result |
+|---|---|
+| Build | Timing met: HDMI bus setup slack 17.6 ns, hold 18.3 ns; no ignored `.sdc` constraints. 1,802 ALMs (4 %), 122 pins |
+| Chip | `ADV7513, chip ID 0x7511, revision 0x13` |
+| First light | Colour bars, the eight in the right order (white to black) |
+| sysfs | `connected 1`, `powered 1`, `vic 1` (the chip sees 640×480 at 60 Hz, so the F1 timing is right), `setups 1` |
+| Replug | The picture came back with no command. Six interrupts; `setups` went to 4 because the plug's contacts bounce (HPD low, high, low, high), and each setup writes the same values |
+
+What it took, besides the plan's steps:
+
+- **A fix to mainline `i2c-altera`.** The first try read the chip ID as
+  `0x1313` and every register as `0x13`. Writes landed (`12 34` to
+  `0x01..0x02` read back as `02 34`; only `0x01[3:0]` is writable) and a
+  missing device got a NACK, so the bus was fine. The ADV7513 resets
+  its register pointer on a STOP (HUG 6.6.2), so a register read needs
+  a repeated START between writing the register number and reading.
+  `i2c-altera` ended every message with a STOP and disabled the core
+  in between, so every read came from register 0x00.
+  [`bsp/kernel/patches/0002-i2c-altera-repeated-start-between-messages.patch`](../bsp/kernel/patches/0002-i2c-altera-repeated-start-between-messages.patch)
+  ends a write with a STOP only when it is the last message and keeps
+  the core enabled for the repeated START. Reads end with a STOP as
+  before.
+- **The ADV7513's INT as a PIO interrupt.** A 1-bit input PIO at
+  `0xFF200030` with its own level interrupt (`f2h_irq0[3]`, SPI 43).
+  The top level inverts INT so that 1 means "interrupt", and
+  `gpio-altera` makes it an interrupt controller the driver uses
+  through `interrupts-extended`.
+
+What the FPGA design and Linux now have, for reference:
+
+| Address | Block | Interrupt | Linux |
+|---|---|---|---|
+| `0xFF200030` | `hdmi_int_pio`, 1 input (INT, inverted) | `f2h_irq0[3]`, SPI 43 | `gpio-altera` |
+| `0xFF2000C0` | `hdmi_i2c`, Intel's Avalon I2C master, 100 kHz | `f2h_irq0[2]`, SPI 42 | `i2c-altera` (module, patched) |
+| I2C 0x39 | ADV7513 | through `hdmi_int_pio` | [`drivers/adv7513/adv7513_scope.c`](../drivers/adv7513/adv7513_scope.c) |
+
 ### F3. Grid and waveform
 
-A line buffer the FPGA fills from the sample stream (min/max per
-column, as `scope-stream` does), drawn over a graticule. Details planned
-after F2.
+The FPGA draws the ADC's live waveform over a graticule, with no
+software in the path: from the ADC pins to the screen is Verilog only.
+Linux is untouched; it can still change the sample rate through the
+`ltc2308` driver's `sampling_frequency`, which also sets the timebase.
+
+```
+50 MHz domain                                   │  pixel clock domain
+                                                │
+ltc2308_ctrl ─sample,valid─> scope_capture ─────┼─> scope_frame_buf ──> scope_render ─> HDMI pins
+                SW[3:1] ──> (samples a column)  │   (two banks of      ^
+                                                │    640 columns)      │ x, y, DE, syncs
+                                                │                  video_timing
+```
+
+The blocks, each with a self-checking testbench in `hw/ip/video/tb/`:
+
+| Block | Clock | What it does |
+|---|---|---|
+| `scope_capture.v` | 50 MHz | Waits for a trigger, then reduces every N samples to one column, `{max, min}`, and writes 640 of them. N = 2^SW[3:1] (1 to 128). Trigger: rising through mid-scale (2048) after the signal was at least 64 counts below it; if none comes within one sweep's worth of samples it starts anyway (auto), so a DC level such as the pot still draws |
+| `scope_frame_buf.v` | both | Two banks of 640 × 24 bits in block RAM (written at 50 MHz, read at the pixel clock). The capture side fills the back bank; the display side swaps banks only at the start of a frame, so a picture never mixes two sweeps (no tearing). A request/acknowledge toggle pair, each through two flip-flops, carries the swap across the clock domains |
+| `scope_render.v` | pixel | For each pixel: reads its column, turns `{max, min}` into screen rows (0 V at the bottom, 4.095 V at the top), joins it to the previous column so a steep edge is a line and not dots, and picks the colour: trace yellow, centre lines mid grey, the 10 × 8 grid (64 × 60 pixel divisions) dotted dark grey, else black. Three pipeline stages, syncs delayed to match |
+
+Simulation also draws one frame of a test sine wave to an image
+(`out/build/sim/scope_frame.ppm`), so the picture can be looked at
+before the board.
+
+**Not in F3:** settable trigger level and edge (G1), pre-trigger,
+registers for Linux, text (F5). The trigger here is fixed so a periodic
+signal stands still; G1 makes it settable.
+
+**Done when** the testbenches pass with their mutations caught, timing
+is met, and on the board the trace follows the pot on the monitor with
+SW[3:1] changing the timebase.
+
+#### F3 results
+
+Done on 2026-12-19.
+
+| What | Result |
+|---|---|
+| Simulation | `make sim`: 25 passed. `tb_scope_render` checks all 614,400 pixels of two frames against its model; `tb_scope_frame` draws the whole chain's frame (below) |
+| Mutations | 18 of 18 caught (trigger edge, hysteresis, auto timeout, min/max order, timebase held, sweep length, bank handshake, joining rule, row scale, pipeline delay, grid) |
+| Build | Timing met: 50 MHz setup slack 1.014 ns (as before), pixel clock 24.458 ns, HDMI bus 17.604 / 18.302 ns; no ignored `.sdc` constraints. 1,965 ALMs (5 %); the two banks are 49,152 bits in 5 M10K blocks |
+| Board | After reloading the overlay the ADV7513 driver set the chip up again by itself (`vic 1`). The trace follows the pot; grid, centre lines and border as drawn in simulation. SW[3:1] all up: one screen sweeps in about 8 s, as expected at 10 kHz |
+
+![One frame from tb_scope_frame: a triggered test sine over the grid](f3-scope-frame.png)
+
+What the tests found:
+
+- **A real bug in `scope_capture`.** On the clock after `sweep_done`
+  the capture was in WAIT, but `scope_frame_buf`'s `ready` only drops on
+  the clock after `done` (its `req` toggles then), so the capture saw
+  the old `ready = 1` and re-armed into the bank about to go on screen.
+  Fix: WAIT is never left on the `sweep_done` clock. The testbench's
+  `ready` now behaves as the buffer's, which is how it was found.
+- **Two tests that were too kind** (mutations they missed at first):
+  `tb_scope_frame_buf` now writes on the very first clock `ready` rises
+  after a swap, which fails if `ready` rose before the bank flipped; and
+  `tb_scope_render` puts a full-scale word in the column read during
+  blanking just before x = 0, so a column 0 joined to it would show.
 
 ### F4 to F6
 
@@ -217,15 +323,16 @@ text layer, higher resolution.
 
 - **No picture and no clue why.** Mitigation: the steps are ordered so
   each half can be checked alone. F1's timing is proven in simulation;
-  in F2 `i2cdetect` and the chip's own registers (`0x42` HPD, `0x3E`
-  detected VIC) say whether the chip sees the monitor and our video
-  before we look at the screen.
-- **I2C pins are shared or need a pull-up we don't have.** Checked in
-  the schematic before F2.
+  in F2 the chip's own registers (`0x42` HPD, `0x3E` detected VIC) say
+  whether the chip sees the monitor and our video before we look at the
+  screen. (It worked: F2 found its fault, in `i2c-altera`, this way.)
+- **I2C pins are shared or need a pull-up we don't have.** Not shared
+  (manual table 3-13); the FPGA's weak pull-ups are on and the bus
+  works.
 - **The monitor doesn't take 640×480 over HDMI.** Rare; most do. A
   second monitor or a TV as a fallback.
 
 ## Open questions
 
-- Your monitor: HDMI input or DVI through an adapter (DVI needs
-  `0xAF[1]` = 0), and its native resolution (sets the F6 target).
+- ~~HDMI or DVI~~: HDMI (F2).
+- The monitor's native resolution (sets the F6 target).

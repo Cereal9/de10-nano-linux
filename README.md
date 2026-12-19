@@ -70,9 +70,13 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 
 ### Milestone F: HDMI display (in progress)
 
-- [Milestone F](docs/milestone-f.md): plan, F1 results
-- [Video blocks](hw/ip/video/README.md): timing generator and colour
-  bars, their testbenches
+- [Milestone F](docs/milestone-f.md): the FPGA draws the scope screen on
+  an HDMI monitor: video timing, the ADV7513 set up by Linux (with a fix
+  to mainline `i2c-altera`), and the live waveform over a grid; board
+  tests and results for F1–F3
+- [Video blocks](hw/ip/video/README.md): timing generator, test bars,
+  and the scope's capture, frame buffer and renderer, with their
+  testbenches
 
 ### Appendix
 
@@ -159,10 +163,11 @@ bsp/rootfs/       package list and lockfile, setup script, files copied
                   into the image
 bsp/scripts/      build, release, flash and board-test scripts
 hw/base/          FPGA base design (LEDs, switches, buttons) and its overlay
-hw/adc/           FPGA design with the ADC controller, and its overlay
+hw/adc/           FPGA design: ADC controller, DMA stream, HDMI scope screen,
+                  and its overlay
 hw/ip/            Verilog blocks shared by the designs, with testbenches
 hw/sim/           simulation helpers
-drivers/          out-of-tree kernel drivers (ltc2308)
+drivers/          out-of-tree kernel drivers (ltc2308, adv7513)
 sw/lwpio/         register-level test tool for hw/base and hw/adc
 sw/seqcheck/      streams the ADC and proves no sample was lost
 sw/scope-stream/  live scope: serves the web page and the WebSocket

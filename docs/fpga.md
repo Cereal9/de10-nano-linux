@@ -150,8 +150,8 @@ DE10-Nano GHRD `.qsf`.
 
 ## hw/adc
 
-`hw/base` plus the LTC2308 ADC (milestones B and C). Same PIOs at the
-same addresses, and:
+`hw/base` plus the LTC2308 ADC (milestones B and C) and the HDMI output
+(milestone F). Same PIOs at the same addresses, and:
 
 | Address | Block | What |
 |---|---|---|
@@ -160,11 +160,21 @@ same addresses, and:
 | `0xFF200080` | `adc_stream` (`hw/ip/ltc2308/rtl/adc_stream.v`), 16 registers | every sample into a FIFO, and in DMA mode into a ring buffer in DDR; map in [milestone-c.md](milestone-c.md#register-map-adc_stream-at-0xff200080) |
 | GIC SPI 41 | `f2h_irq0[1]` | `adc_stream` interrupt: FIFO threshold, or one block written by DMA |
 | FPGA-to-HPS bridge | `adc_stream.m0`, 64 bits | the DMA's write master; sees DDR at its physical address from 0 |
+| `0xFF200030` | `hdmi_int_pio`, 1 input | the ADV7513's INT, inverted (1 = interrupt pending) |
+| GIC SPI 43 | `f2h_irq0[3]` | `hdmi_int_pio` interrupt, level-high |
+| `0xFF2000C0` | `hdmi_i2c`, Intel's `altera_avalon_i2c` | I2C to the ADV7513 HDMI transmitter, 100 kHz |
+| GIC SPI 42 | `f2h_irq0[2]` | `hdmi_i2c` interrupt |
 
 Outside Platform Designer, in the top level: `ltc2308_ctrl` drives the ADC
 pins, takes its run bit and sample period from `adc_regs`, and hands each
 sample back to it and to an LED bar graph (SW0 up: LEDs show `ADC_IN0`).
-The ADC runs at 10 kHz from configuration, before any software.
+The ADC runs at 10 kHz from configuration, before any software. Also in
+the top level: a 25.175 MHz pixel clock PLL and the scope screen
+(`hw/ip/video/`): `scope_capture` keeps one screen of the same samples as
+`{max, min}` columns, `scope_frame_buf` carries them to the pixel clock,
+and `video_timing` with `scope_render` draws them over a grid on the
+ADV7513's 24-bit RGB input. SW[3:1] set the timebase. Open-drain buffers
+drive the ADV7513's I2C pins ([milestone-f.md](milestone-f.md)).
 
 In Linux, `hw/adc/adc.dtso` adds the PIO devices as in `hw/base` and the
 `adc@ff200040` node, which the `ltc2308_ctrl` driver (`drivers/ltc2308/`,
@@ -176,6 +186,13 @@ cat /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw     # 0..4095 = mV
 ```
 
 Wiring, load and every check: [milestone-b.md](milestone-b.md#on-the-board-wiring-and-tests).
+
+The overlay also adds the HDMI control nodes: the I2C bus (`i2c-altera`,
+a module) and the ADV7513 under it at 0x39, which the `adv7513-scope`
+driver (`drivers/adv7513/`) powers up and sets up whenever a monitor is
+plugged in. Its state is in `/sys/bus/i2c/devices/*-0039/` (`connected`,
+`powered`, `vic`, `setups`); details in
+[milestone-f.md](milestone-f.md#f2-results).
 
 ## Load and test on the board
 

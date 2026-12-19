@@ -58,3 +58,21 @@ set_output_delay -clock hdmi_tx_clk -max  1.0 $hdmi_bus
 set_output_delay -clock hdmi_tx_clk -min -0.7 $hdmi_bus
 # The forwarded clock is not a data path.
 set_false_path -to [get_ports HDMI_TX_CLK]
+
+# --- ADV7513 control (milestone F2) -------------------------------------------
+# I2C at 100 kHz is driven and sampled by the I2C core's registers on
+# FPGA_CLK1_50 with microseconds to spare; INT is synchronised by two
+# flip-flops. Neither has a timing relation to the clock worth checking.
+set_false_path -to   [get_ports {HDMI_I2C_SCL HDMI_I2C_SDA}]
+set_false_path -from [get_ports {HDMI_I2C_SCL HDMI_I2C_SDA HDMI_TX_INT}]
+
+# --- Scope screen (milestone F3) ----------------------------------------------
+# pix_clk comes from a fractional PLL on FPGA_CLK1_50, so Quartus would
+# time paths between the two as related clocks. The only paths between
+# them are scope_frame_buf's: its RAM (written on one clock, read on the
+# other only after a handshake says the bank is stable) and its req/ack
+# toggles (each into two synchronising flip-flops). Both are designed for
+# unrelated clocks, so the clocks are declared asynchronous.
+set_clock_groups -asynchronous \
+	-group [get_clocks FPGA_CLK1_50] \
+	-group [get_clocks [list $pix_clk_pin hdmi_tx_clk]]

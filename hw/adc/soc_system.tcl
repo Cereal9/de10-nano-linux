@@ -13,11 +13,17 @@
 #   0xFF200040  adc_regs  16 registers (64 bytes), hw/ip/ltc2308/rtl/
 #                         ltc2308_regs.v; its interrupt is f2h_irq0[0],
 #                         GIC SPI 40 (see hw/adc/adc.dtso)
+#   0xFF200030  hdmi_int_pio 1 input <- the ADV7513's INT, inverted in the
+#                         top level (so 1 = interrupt); level interrupt on
+#                         f2h_irq0[3], GIC SPI 43 (milestone F2)
 #   0xFF200080  adc_stream 16 registers (64 bytes), hw/ip/ltc2308/rtl/
 #                         adc_stream.v: every sample through a FIFO,
 #                         then by DMA to DDR (milestone C); its
 #                         interrupt is f2h_irq0[1],
 #                         GIC SPI 41
+#   0xFF2000C0  hdmi_i2c  Intel's Avalon I2C master (altera_avalon_i2c,
+#                         64 bytes), the bus to the ADV7513 HDMI transmitter;
+#                         its interrupt is f2h_irq0[2], GIC SPI 42 (F2)
 #
 # adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
 # aligned to its span (64 bytes).
@@ -112,6 +118,21 @@ add_pio led_pio 8 Output
 add_pio sw_pio  4 Input
 add_pio key_pio 2 Input
 
+# The ADV7513's interrupt (milestone F2): a 1-bit input PIO that raises its
+# own interrupt while the input is 1 (level, the only kind gpio-altera's
+# irq_chip takes as "level high"). The top level inverts the open-drain,
+# active-low INT pin into it.
+add_pio hdmi_int_pio 1 Input
+set_instance_parameter_value hdmi_int_pio generateIRQ true
+set_instance_parameter_value hdmi_int_pio irqType LEVEL
+
+# --- HDMI I2C: Intel's Avalon I2C master (milestone F2) ------------------------
+# The ADV7513's I2C pins go to the FPGA, not the HPS, so Linux reaches the
+# chip through this core (mainline driver i2c-altera). 4-entry FIFOs, the
+# default; the bus pins are open drain in the top level.
+add_instance hdmi_i2c altera_avalon_i2c
+set_instance_parameter_value hdmi_i2c FIFO_DEPTH 4
+
 # --- ADC registers (custom component: ltc2308_regs_hw.tcl) ---------------------
 add_instance adc_regs ltc2308_regs
 set_instance_parameter_value adc_regs MIN_DIV 134
@@ -122,10 +143,10 @@ add_instance adc_stream adc_stream
 set_instance_parameter_value adc_stream AW 10
 
 # --- Clocks and resets ---------------------------------------------------------
-foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock} {
+foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock hdmi_int_pio.clk hdmi_i2c.clock} {
 	add_connection clk_0.clk $m
 }
-foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset} {
+foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset hdmi_int_pio.reset hdmi_i2c.reset_sink} {
 	add_connection clk_0.clk_reset $r
 	add_connection hps_0.h2f_reset $r
 }
@@ -138,8 +159,10 @@ proc map {slave base} {
 map led_pio.s1 0x0000
 map sw_pio.s1  0x0010
 map key_pio.s1 0x0020
+map hdmi_int_pio.s1 0x0030
 map adc_regs.s0 0x0040
 map adc_stream.s0 0x0080
+map hdmi_i2c.csr 0x00C0
 
 # --- DMA: adc_stream.m0 -> FPGA-to-HPS bridge, whole address space ----------------
 add_connection adc_stream.m0 hps_0.f2h_axi_slave
@@ -150,6 +173,11 @@ add_connection hps_0.f2h_irq0 adc_regs.irq
 set_connection_parameter_value hps_0.f2h_irq0/adc_regs.irq irqNumber 0
 add_connection hps_0.f2h_irq0 adc_stream.irq
 set_connection_parameter_value hps_0.f2h_irq0/adc_stream.irq irqNumber 1
+# HDMI (milestone F2): hdmi_i2c -> f2h_irq0[2], hdmi_int_pio -> f2h_irq0[3]
+add_connection hps_0.f2h_irq0 hdmi_i2c.interrupt_sender
+set_connection_parameter_value hps_0.f2h_irq0/hdmi_i2c.interrupt_sender irqNumber 2
+add_connection hps_0.f2h_irq0 hdmi_int_pio.irq
+set_connection_parameter_value hps_0.f2h_irq0/hdmi_int_pio.irq irqNumber 3
 
 # --- Exported conduits -----------------------------------------------------------
 set_interface_property clk EXPORT_OF clk_0.clk_in
@@ -160,5 +188,7 @@ set_interface_property sw EXPORT_OF sw_pio.external_connection
 set_interface_property key EXPORT_OF key_pio.external_connection
 set_interface_property adc EXPORT_OF adc_regs.adc
 set_interface_property stream EXPORT_OF adc_stream.stream
+set_interface_property hdmi_int EXPORT_OF hdmi_int_pio.external_connection
+set_interface_property hdmi_i2c EXPORT_OF hdmi_i2c.i2c_serial
 
 save_system soc_system.qsys
