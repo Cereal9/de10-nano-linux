@@ -37,9 +37,9 @@ and the kernel source, before any code.
 | A | Platform | Reproducible Linux image and an FPGA base design loaded from Linux | Done, v0.1.0 |
 | B | Custom peripheral | Read the pot from Linux through your own Verilog block and kernel driver | Done 2026-12-14 (not yet released: that's D) |
 | C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | In progress: C1–C6 done 2026-12-19, knob-to-screen delay to measure ([milestone-c.md](milestone-c.md)) |
-| D | Release v0.2.0 | Checkpoint: the ADC system with web plot as a documented release | Not started |
 | E | Accelerator | FFT and filter in the FPGA on the live stream; spectrum view; benchmark against the ARM | Not started |
 | F | HDMI display | The FPGA draws the waveform and spectrum on a monitor | Not started |
+| D | Release v0.2.0 | The scope so far as a documented release: web plot, FPGA spectrum and HDMI screen | After E and F |
 | G | Product v1.0 | Everything together: trigger, controls, analog front end, polish, release | Not started |
 | H | Camera (after v1.0) | A second front end: camera frames through the same DMA, driver and HDMI path | Later |
 
@@ -114,18 +114,6 @@ browser shows them as a live plot. Design choices and details:
 | C6 | Web page | The pot moves a live trace |
 | C7 | Measure | Sample rate, CPU load (C2 against C4), knob-to-screen delay written down |
 
-## D. Release v0.2.0
-
-**Goal:** someone else can build the image, load `hw/adc`, wire a pot
-and see the plot, from the docs alone.
-
-| Step | What | Done when |
-|---|---|---|
-| D1 | Image includes the ADC design | The release image ships the `hw/adc` bitstream, overlay, driver and web app; `board-test.sh` covers them |
-| D2 | Docs | `getting-started.md` ends at the live plot; `fpga.md` and `background.md` cover the ADC, IIO and DMA |
-| D3 | Results | A results section with the C7 numbers, a screenshot and a short video |
-| D4 | Tag | `make release` from a clean tree, CHANGELOG entry, v0.2.0 tagged |
-
 ## E. Accelerator: FFT and filter
 
 **Goal:** the FPGA turns the sample stream into a spectrum, and you can
@@ -168,6 +156,25 @@ driver (`drivers/gpu/drm/bridge/adv7511/`, compatible `adi,adv7513`).
 | F4 | Spectrum view | E's spectrum drawn as bars or a line under the waveform |
 | F5 | Text layer | A character layer (font ROM plus a text buffer Linux writes through registers) for timebase, trigger level, frequency readout |
 | F6 | Higher resolution | 1280×720 or 1920×1080, timing met |
+
+## D. Release v0.2.0 (after E and F)
+
+Moved after E and F on 2026-12-19: v0.2.0 ships the scope with its
+spectrum and its HDMI screen, a release that already looks like the
+product, rather than a checkpoint of the web plot alone. G then adds
+the controls, the analog front end and the polish for v1.0. The letter
+stays D so links to it keep working.
+
+**Goal:** someone else can build the image, load the design, wire a pot
+and a monitor, and see the waveform and spectrum on the screen and in a
+browser, from the docs alone.
+
+| Step | What | Done when |
+|---|---|---|
+| D1 | Image includes the scope | The release image ships the bitstream, overlay, drivers and web app; `board-test.sh` covers them, the stream included |
+| D2 | Docs | `getting-started.md` ends at the live scope; `fpga.md` and `background.md` cover the ADC, IIO, DMA, the FFT and HDMI |
+| D3 | Results | A results section with the C7 and E numbers, a screenshot, a photo of the monitor and a short video |
+| D4 | Tag | `make release` from a clean tree, CHANGELOG entry, v0.2.0 tagged |
 
 ## G. Product v1.0
 
