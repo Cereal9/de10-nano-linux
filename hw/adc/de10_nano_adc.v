@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // Top level of the adc design: hw/base plus the LTC2308 controller, its
-// register block for Linux (milestone B step 4) and an LED bar graph (step 3).
+// register block for Linux (milestone B step 4), an LED bar graph (step 3),
+// and adc_stream, which keeps every sample in a FIFO and writes them into a
+// ring buffer in DDR by DMA, through the FPGA-to-HPS bridge (milestone C).
 //
 //   SW0 up:   LED[7:0] show ADC_IN0 as a bar, 0.512 V per LED
 //             (0 V: all off, >= 3.84 V: all 8 on)
@@ -16,7 +18,8 @@
 //   ADC pins <────┼──────────────> ltc2308_ctrl ──sample, valid──┬──> bar_graph ──bar──┐
 //                 │                   ^ run, sample_div          │                     │
 //                 │                   │                          v                     │
-//                 └─> soc_system: HPS, PIOs, adc_regs (0xFF200040, IRQ 0)              │
+//                 └─> soc_system: HPS, PIOs, adc_regs (0xFF200040, IRQ 0),             │
+//                          │        adc_stream (0xFF200080, IRQ 1) <── sample, valid  │
 //                          │ led_pio                                                   v
 //                          └──────────────────────────────────────────────────────> SW0 mux ──> LED
 //
@@ -73,6 +76,11 @@ module de10_nano_adc (
 		.adc_sample         (sample),
 		.adc_sample_ch      (sample_ch),
 		.adc_valid          (valid),
+
+		// adc_stream conduit: the same results, every one kept
+		.stream_sample      (sample),
+		.stream_sample_ch   (sample_ch),
+		.stream_valid       (valid),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),

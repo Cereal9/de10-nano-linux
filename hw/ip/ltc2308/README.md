@@ -33,6 +33,9 @@ wires them together. Listed so that each block comes after what it uses.
 | 6 | `ltc2308_fsm` | `rtl/` | Sequencer: when to pulse CONVST, wait, run SCK, publish | 2 (tested with it) |
 | 7 | `ltc2308_ctrl` | `rtl/` | Top level: instantiates 1–6 and wires them | 1–6 |
 | 8 | `ltc2308_regs` | `rtl/` | Register block for Linux: Avalon-MM slave, `irq`, and a conduit to 7's `enable`, `sample_div` and outputs. A Platform Designer component (`ltc2308_regs_hw.tcl`) | 7 (beside it, not inside) |
+| 9 | `sync_fifo` | `hw/ip/common/rtl/` | Single-clock FIFO, 1024 × 32 in block RAM, with `level`, `full`, `empty` (milestone C, C1) | — |
+| 10 | `dma_writer` | `rtl/` | DMA write master (milestone C, C3): pops FIFO words and writes them into a ring buffer in DDR through the FPGA-to-HPS bridge; WPTR and the block interrupt move only on write responses | 9 (its FIFO) |
+| 11 | `adc_stream` | `rtl/` | Keeps every sample: sequence counter, FIFO, and two ways out (`docs/milestone-c.md`). FIFO mode (C1): the CPU reads FIFO_DATA, `irq` when the FIFO reaches THRESH. DMA mode (C3): instantiates 10, whose Avalon-MM write master `m0` goes to the FPGA-to-HPS bridge, `irq` per block landed. Avalon-MM slave with read latency 2. Testbenches `tb_adc_stream` (registers, FIFO mode), `tb_adc_stream_bus` (with 7 and the chip model), `tb_adc_stream_dma` (DMA mode against a memory model) | 7 (beside it, like 8), 9, 10 |
 
 Used next to it in `hw/adc` (milestone B step 3): `reset_sync` (power-on
 reset, released on a clock edge) and `bar_graph` (12-bit value as 8 LEDs),

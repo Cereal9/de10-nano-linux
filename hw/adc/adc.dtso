@@ -10,7 +10,9 @@
  *      - KEY[1:0]  -> input device "de10-keys" (KEY_PROG1, KEY_PROG2)
  *      - SW[3:0]   -> GPIO lines "SW0".."SW3" (sudo gpioget, gpiomon)
  *      - ADC_IN0   -> IIO device "ltc2308":
- *                     /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw
+ *                     /sys/bus/iio/devices/iio:deviceN/in_voltage0_raw,
+ *                     and (milestone C) every sample through the IIO
+ *                     buffer, /dev/iio:deviceN
  *
  * With SW0 up the LEDs show ADC_IN0 straight from the FPGA, whatever Linux
  * writes to them.
@@ -90,11 +92,22 @@
 	 * resolved against the base DTB's __symbols__ when the overlay is
 	 * applied); /soc already names it, but dtc can't see that from here.
 	 */
+	/*
+	 * Second register block and interrupt (milestone C): adc_stream
+	 * (hw/ip/ltc2308/rtl/adc_stream.v) at 0x80, on f2h_irq0[1] = SPI 41.
+	 * One device, one driver: entry 0 is always ltc2308_regs, entry 1
+	 * adc_stream. A driver that only uses entry 0 (milestone B's) works
+	 * unchanged.
+	 */
 	adc@ff200040 {
 		compatible = "de10,ltc2308-ctrl";
-		reg = <0xff200040 0x40>;
+		reg = <0xff200040 0x40>,
+		      <0xff200080 0x40>;
+		reg-names = "regs", "stream";
 		interrupt-parent = <&intc>;
-		interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>;
+		interrupts = <GIC_SPI 40 IRQ_TYPE_LEVEL_HIGH>,
+			     <GIC_SPI 41 IRQ_TYPE_LEVEL_HIGH>;
+		interrupt-names = "sample", "stream";
 	};
 
 	leds {

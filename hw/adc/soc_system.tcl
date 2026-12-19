@@ -4,7 +4,7 @@
 #
 #   qsys-script --search-path='<build>/ip/**/*,$' --script=soc_system.tcl
 #
-# HPS with only the lightweight HPS-to-FPGA bridge (Linux sees it at
+# HPS with the lightweight HPS-to-FPGA bridge (Linux sees it at
 # 0xFF200000), and behind it:
 #
 #   0xFF200000  led_pio   8 outputs  -> LED[7:0]
@@ -13,9 +13,22 @@
 #   0xFF200040  adc_regs  16 registers (64 bytes), hw/ip/ltc2308/rtl/
 #                         ltc2308_regs.v; its interrupt is f2h_irq0[0],
 #                         GIC SPI 40 (see hw/adc/adc.dtso)
+#   0xFF200080  adc_stream 16 registers (64 bytes), hw/ip/ltc2308/rtl/
+#                         adc_stream.v: every sample through a FIFO,
+#                         then by DMA to DDR (milestone C); its
+#                         interrupt is f2h_irq0[1],
+#                         GIC SPI 41
 #
 # adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
 # aligned to its span (64 bytes).
+#
+# And the FPGA-to-HPS bridge (milestone C step C3), 64 bits wide, with one
+# master on it: adc_stream.m0, the DMA, which writes sample words into a
+# ring buffer in DDR. It sees the whole 4 GiB L3 address space from 0, so
+# the address it puts out is the physical address the kernel's DMA API
+# gives the driver (docs/milestone-c.md, "Facts this plan relies on").
+# Platform Designer adds the width adapter (32 to 64 bits) and the
+# Avalon-to-AXI translator between them.
 #
 # The HPS memory settings describe the board's DDR3 (two 8-bit x 4 Gbit chips
 # behind a 32-bit interface, 400 MHz, CL 7). They match the register values in
@@ -39,11 +52,13 @@ set_instance_parameter_value clk_0 resetSynchronousEdges NONE
 # --- HPS ----------------------------------------------------------------------
 add_instance hps_0 altera_hps
 
-# Bridges: lightweight HPS-to-FPGA only. No HPS-to-FPGA or FPGA-to-HPS bridge,
-# no FPGA-to-SDRAM ports. FPGA-to-HPS interrupts on, for adc_regs.
+# Bridges: lightweight HPS-to-FPGA, and FPGA-to-HPS at 64 bits (F2S_Width 2:
+# 0 unused, 1 32-bit, 2 64-bit, 3 128-bit) for the DMA. No HPS-to-FPGA
+# bridge, no FPGA-to-SDRAM ports. FPGA-to-HPS interrupts on, for adc_regs
+# and adc_stream.
 set_instance_parameter_value hps_0 LWH2F_Enable true
 set_instance_parameter_value hps_0 S2F_Width 0
-set_instance_parameter_value hps_0 F2S_Width 0
+set_instance_parameter_value hps_0 F2S_Width 2
 set_instance_parameter_value hps_0 F2SDRAM_Type {}
 set_instance_parameter_value hps_0 F2SDRAM_Width {}
 set_instance_parameter_value hps_0 F2SINTERRUPT_Enable true
@@ -102,11 +117,15 @@ add_instance adc_regs ltc2308_regs
 set_instance_parameter_value adc_regs MIN_DIV 134
 set_instance_parameter_value adc_regs RST_DIV 5000
 
+# --- ADC stream (custom component: adc_stream_hw.tcl) ---------------------------
+add_instance adc_stream adc_stream
+set_instance_parameter_value adc_stream AW 10
+
 # --- Clocks and resets ---------------------------------------------------------
-foreach m {hps_0.h2f_lw_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock} {
+foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock} {
 	add_connection clk_0.clk $m
 }
-foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset} {
+foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset} {
 	add_connection clk_0.clk_reset $r
 	add_connection hps_0.h2f_reset $r
 }
@@ -120,10 +139,17 @@ map led_pio.s1 0x0000
 map sw_pio.s1  0x0010
 map key_pio.s1 0x0020
 map adc_regs.s0 0x0040
+map adc_stream.s0 0x0080
 
-# --- Interrupts: adc_regs -> f2h_irq0[0] -------------------------------------------
+# --- DMA: adc_stream.m0 -> FPGA-to-HPS bridge, whole address space ----------------
+add_connection adc_stream.m0 hps_0.f2h_axi_slave
+set_connection_parameter_value adc_stream.m0/hps_0.f2h_axi_slave baseAddress 0x0000
+
+# --- Interrupts: adc_regs -> f2h_irq0[0], adc_stream -> f2h_irq0[1] -----------------
 add_connection hps_0.f2h_irq0 adc_regs.irq
 set_connection_parameter_value hps_0.f2h_irq0/adc_regs.irq irqNumber 0
+add_connection hps_0.f2h_irq0 adc_stream.irq
+set_connection_parameter_value hps_0.f2h_irq0/adc_stream.irq irqNumber 1
 
 # --- Exported conduits -----------------------------------------------------------
 set_interface_property clk EXPORT_OF clk_0.clk_in
@@ -133,5 +159,6 @@ set_interface_property led EXPORT_OF led_pio.external_connection
 set_interface_property sw EXPORT_OF sw_pio.external_connection
 set_interface_property key EXPORT_OF key_pio.external_connection
 set_interface_property adc EXPORT_OF adc_regs.adc
+set_interface_property stream EXPORT_OF adc_stream.stream
 
 save_system soc_system.qsys
