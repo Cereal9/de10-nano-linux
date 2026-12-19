@@ -527,15 +527,18 @@ a test build (`-DSCOPE_SELFCHECK`) recomputes every column by a full
 scan and stops on any difference; across all 16 timebases, trigger on
 and off, 1 006 078 columns matched.
 
-Then columns 8 blocks wide or more (512 samples) have their boundaries
+Then columns 4 blocks wide or more (256 samples) have their boundaries
 rounded down to a block, so a frame reads only the block table (7 800
 values at 500 ms/div) and no single samples. A column moves by under 64
-samples, an eighth of its width at most; the self-check build passed
-again (674 629 columns). On the board, 100 kHz, 30 frames/s, 0 lost:
+samples, a quarter of its width at most; the self-check build passed
+again (679 963 columns). The cutoff was 512 samples at first, which a
+1000-column browser window at 500 ms/div (500 samples a column) just
+missed: 11.8% instead of 7.5%. On the board, 100 kHz, 30 frames/s,
+0 lost, 1000 columns:
 
 | Time/div | Before | Blocks | Blocks, snapped columns |
 |---|---|---|---|
-| 500 ms, free run | 33% of a core (board 18.8%) | 11.8% (board 10.8%) | 7.4% (board 8.5%) |
+| 500 ms, free run | 33% of a core (board 18.8%) | 11.8% (board 10.8%) | 7.5% (board 4–7%) |
 | 1 s, free run | | 11.7% | 7.4% |
 | 1 ms, triggered | under 1% to 6% | 6.2% | 6.2% |
 

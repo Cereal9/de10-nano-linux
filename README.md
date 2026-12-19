@@ -19,6 +19,11 @@ signal ─► ADC chip ─► FPGA: ADC controller ─► DMA to memory ─► L
                                   └─► FPGA: FFT ─► FPGA: HDMI screen
 ```
 
+![The live scope in a browser, served by the board: 5 seconds of the potentiometer on ADC_IN0 at 100 ksps, turned from 1.6 V down to near 0 V, with the sample rate, 30 frames/s, 0 lost samples and the CPU load shown underneath](docs/scope.jpg)
+
+*The web scope today (milestone C): the board streams the pot at
+100 ksps by DMA and serves this page itself. 500 ms/div, 0 samples lost.*
+
 ## Contents
 
 Read it in order: each milestone is one document, from its goal and the
@@ -60,7 +65,7 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 |---|---|
 | Samples lost | 0 of 60 000 270 in 10 minutes by DMA, checked by sequence number |
 | CPU, FIFO path / DMA | 4.4% / 4.0% at 100 ksps; 17.1% / 14.9% at 373 ksps (whole board) |
-| Browser | 30 frames/s, 0 lost; `scope-stream` about 6–7% of one core at any timebase |
+| Browser | 30 frames/s, 0 lost; `scope-stream` 6–8% of one core at any timebase |
 | Knob-to-screen delay | still to measure |
 
 ### Appendix
