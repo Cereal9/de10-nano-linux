@@ -606,12 +606,13 @@ static void send_frame(void)
 		uint64_t a = start + (uint64_t)i * spp / n;
 		uint64_t b = start + (uint64_t)(i + 1) * spp / n;
 
-		// Wide columns (8 blocks or more): boundaries rounded down to a
+		// Wide columns (4 blocks or more): boundaries rounded down to a
 		// block, so the column is whole blocks and no single samples. It
-		// moves by under 64 samples, an eighth of a column at most, and
+		// moves by under 64 samples, a quarter of a column at most, and
 		// neighbours still share their boundary. Down, not to nearest, so
-		// the last column never reaches past head.
-		if (spp / n >= 8 * BLK) {
+		// the last column never reaches past head. (500 ms/div on a
+		// 1000-column canvas is 500 samples a column.)
+		if (spp / n >= 4 * BLK) {
 			a &= ~(uint64_t)(BLK - 1);
 			b &= ~(uint64_t)(BLK - 1);
 		}
