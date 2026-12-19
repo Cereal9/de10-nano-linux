@@ -38,3 +38,23 @@ set_max_delay -to   $adc_out 10.000
 set_min_delay -to   $adc_out 0.000
 set_max_delay -from $adc_in  10.000
 set_min_delay -from $adc_in  0.000
+
+# --- ADV7513 video bus (milestone F1) -----------------------------------------
+# The pixel bus leaves on pix_clk (the PLL output, named by
+# derive_pll_clocks), and HDMI_TX_CLK is pix_clk inverted, sent out through
+# a DDIO register. Describe that forwarded clock at the pin, then constrain
+# the bus against it with the ADV7513's input timing (Hardware User's
+# Guide, AC specifications): data valid tVSU = 1 ns before HDMI_TX_CLK
+# rises, held tVHLD = 0.7 ns after. Board traces are short and matched;
+# no trace delay is added.
+#
+# pix_clk is the PLL output counter's clock pin; HDMI_TX_CLK is generated
+# from it, inverted, through the DDIO register (part of the clock path).
+set pix_clk_pin {u_pix_pll|general[0].gpll~PLL_OUTPUT_COUNTER|divclk}
+create_generated_clock -name hdmi_tx_clk -source [get_pins $pix_clk_pin] \
+	-invert [get_ports HDMI_TX_CLK]
+set hdmi_bus [get_ports {HDMI_TX_D[*] HDMI_TX_DE HDMI_TX_HS HDMI_TX_VS}]
+set_output_delay -clock hdmi_tx_clk -max  1.0 $hdmi_bus
+set_output_delay -clock hdmi_tx_clk -min -0.7 $hdmi_bus
+# The forwarded clock is not a data path.
+set_false_path -to [get_ports HDMI_TX_CLK]

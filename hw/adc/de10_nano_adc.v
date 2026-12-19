@@ -2,7 +2,8 @@
 // Top level of the adc design: hw/base plus the LTC2308 controller, its
 // register block for Linux (milestone B step 4), an LED bar graph (step 3),
 // and adc_stream, which keeps every sample in a FIFO and writes them into a
-// ring buffer in DDR by DMA, through the FPGA-to-HPS bridge (milestone C).
+// ring buffer in DDR by DMA, through the FPGA-to-HPS bridge (milestone C),
+// and the HDMI video path, colour bars at 640x480 for now (milestone F).
 //
 //   SW0 up:   LED[7:0] show ADC_IN0 as a bar, 0.512 V per LED
 //             (0 V: all off, >= 3.84 V: all 8 on)
@@ -11,7 +12,7 @@
 // The ADC samples ADC_IN0 from power-up at 10 kHz (CTRL.RUN and DIV reset
 // to that), so the bar works with no software. Linux can change the rate or
 // stop it through the registers; SW0 only picks what the LEDs show.
-// Everything is on FPGA_CLK1_50.
+// Everything is on FPGA_CLK1_50 except the video, on its own pixel clock.
 //
 //   FPGA_CLK1_50 ─┬─> reset_sync ──rst_n──┐
 //                 │                       v
@@ -22,6 +23,21 @@
 //                          │        adc_stream (0xFF200080, IRQ 1) <── sample, valid  │
 //                          │ led_pio                                                   v
 //                          └──────────────────────────────────────────────────────> SW0 mux ──> LED
+//
+// Video (milestone F1), a clock domain of its own, nothing shared with the
+// rest yet:
+//
+//   FPGA_CLK1_50 ─> PLL ─> pix_clk 25.175 MHz ─┬─> video_timing ─x, DE, syncs─> colour_bars ─> HDMI_TX_D/DE/HS/VS
+//                    │ locked                  │
+//                    └──> reset_sync ─pix_rst_n┘   DDIO, inverted ─> HDMI_TX_CLK
+//
+// The ADV7513 samples the pixel bus on the rising edge of HDMI_TX_CLK. The
+// bus changes on pix_clk's rising edge, so HDMI_TX_CLK is pix_clk inverted
+// (made by a DDIO output register, so it leaves the chip like the data):
+// the chip samples in the middle of each pixel, half a period (about 20 ns)
+// from either change, against the 1 ns setup and 0.7 ns hold it needs.
+// The ADV7513 is still powered down until Linux sets it up (F2), so this
+// drives the pins but shows nothing yet.
 //
 // The HPS_DDR3_* pins are dedicated HPS pins, as in hw/base.
 module de10_nano_adc (
@@ -35,6 +51,13 @@ module de10_nano_adc (
 	output wire        ADC_SCK,
 	output wire        ADC_SDI,
 	input  wire        ADC_SDO,
+
+	// ADV7513 HDMI transmitter, pixel side (DE10-Nano manual Table 3-13)
+	output wire        HDMI_TX_CLK,
+	output wire [23:0] HDMI_TX_D,    // {R, G, B}
+	output wire        HDMI_TX_DE,
+	output wire        HDMI_TX_HS,
+	output wire        HDMI_TX_VS,
 
 	output wire [14:0] HPS_DDR3_ADDR,
 	output wire [2:0]  HPS_DDR3_BA,
@@ -136,5 +159,85 @@ module de10_nano_adc (
 	// SW0 is an asynchronous switch, but it only selects what drives the
 	// LEDs (no register uses it), so a glitch while it moves is invisible.
 	assign LED = SW[0] ? bar : led_pio;
+
+	// --- Video -------------------------------------------------------------
+
+	// Pixel clock: 25.175 MHz from 50 MHz, fractional PLL (the integer
+	// ratios near it are 25.0 or 25.2 MHz; 640x480 asks for 25.175).
+	wire pix_clk, pix_locked, pix_rst_n;
+
+	altera_pll #(
+		.fractional_vco_multiplier ("true"),
+		.reference_clock_frequency ("50.0 MHz"),
+		.operation_mode            ("direct"),
+		.number_of_clocks          (1),
+		.output_clock_frequency0   ("25.175000 MHz"),
+		.phase_shift0              ("0 ps"),
+		.duty_cycle0               (50),
+		.pll_type                  ("General"),
+		.pll_subtype               ("General")
+	) u_pix_pll (
+		.refclk   (clk),
+		.rst      (1'b0),
+		.outclk   (pix_clk),
+		.locked   (pix_locked),
+		.fboutclk (),
+		.fbclk    (1'b0)
+	);
+
+	// Held in reset until the PLL has locked, released on a pix_clk edge.
+	reset_sync #(.STAGES(3)) u_pix_rst (
+		.clk    (pix_clk),
+		.arst_n (pix_locked),
+		.rst_n  (pix_rst_n)
+	);
+
+	wire [11:0] vx;
+	wire        v_de, v_hs, v_vs;
+
+	video_timing u_timing (			// 640x480 at 60 Hz, the defaults
+		.clk         (pix_clk),
+		.rst_n       (pix_rst_n),
+		.x           (vx),
+		.y           (),
+		.de          (v_de),
+		.hsync       (v_hs),
+		.vsync       (v_vs),
+		.frame_start ()
+	);
+
+	// Its output registers drive the pins directly (FAST_OUTPUT_REGISTER
+	// in the .qsf puts them in the I/O cells).
+	colour_bars u_bars (
+		.clk      (pix_clk),
+		.rst_n    (pix_rst_n),
+		.x        (vx),
+		.de_in    (v_de),
+		.hsync_in (v_hs),
+		.vsync_in (v_vs),
+		.rgb      (HDMI_TX_D),
+		.de       (HDMI_TX_DE),
+		.hsync    (HDMI_TX_HS),
+		.vsync    (HDMI_TX_VS)
+	);
+
+	// HDMI_TX_CLK = pix_clk inverted: 0 in the first half of each pixel,
+	// 1 in the second, so its rising edge is mid-pixel.
+	altddio_out #(
+		.width                  (1),
+		.intended_device_family ("Cyclone V")
+	) u_tx_clk (
+		.outclock   (pix_clk),
+		.datain_h   (1'b0),
+		.datain_l   (1'b1),
+		.dataout    (HDMI_TX_CLK),
+		.aclr       (1'b0),
+		.aset       (1'b0),
+		.oe         (1'b1),
+		.outclocken (1'b1),
+		.sclr       (1'b0),
+		.sset       (1'b0),
+		.oe_out     ()
+	);
 
 endmodule

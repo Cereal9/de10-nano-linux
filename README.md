@@ -68,6 +68,12 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 | Browser | 30 frames/s, 0 lost; `scope-stream` 6–8% of one core at any timebase |
 | Knob-to-screen delay | still to measure |
 
+### Milestone F: HDMI display (in progress)
+
+- [Milestone F](docs/milestone-f.md): plan, F1 results
+- [Video blocks](hw/ip/video/README.md): timing generator and colour
+  bars, their testbenches
+
 ### Appendix
 
 - [Roadmap](docs/roadmap.md): milestones A–H toward the scope, with a
