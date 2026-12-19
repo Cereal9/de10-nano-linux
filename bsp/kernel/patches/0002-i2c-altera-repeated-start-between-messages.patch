@@ -1,0 +1,132 @@
+From: de10-nano-linux
+Subject: [PATCH] i2c: altera: repeated START between a write and the next message
+
+altr_i2c_xfer() sent every message of a transfer on its own: each one
+ended with a STOP and the core was disabled in between. A register read
+(write the register number, then read) therefore came out as two
+transactions, and a device that resets its register pointer on STOP
+always read from register 0. The ADV7513 HDMI transmitter on the
+DE10-Nano does this (Hardware User's Guide Rev. 0, section 6.6.2: "a STOP
+command resets the base address"), so every register read returned
+register 0x00.
+
+End a write message with STOP only when it is the last message, and keep
+the core enabled after it, so the next message's START is a repeated
+START. Reads end with a STOP as before.
+
+Found in milestone F2 (docs/milestone-f.md). Written for v6.18.67.
+
+diff --git a/drivers/i2c/busses/i2c-altera.c b/drivers/i2c/busses/i2c-altera.c
+index 2da73173c..47f462a26 100644
+--- a/drivers/i2c/busses/i2c-altera.c
++++ b/drivers/i2c/busses/i2c-altera.c
+@@ -70,6 +70,7 @@
+  * @isr_mask: cached copy of local ISR enables.
+  * @isr_status: cached copy of local ISR status.
+  * @isr_mutex: mutex for IRQ thread.
++ * @send_stop: end the current message with a STOP condition.
+  */
+ struct altr_i2c_dev {
+ 	void __iomem *base;
+@@ -86,6 +87,7 @@ struct altr_i2c_dev {
+ 	u32 isr_mask;
+ 	u32 isr_status;
+ 	struct mutex isr_mutex;
++	bool send_stop;
+ };
+ 
+ static void
+@@ -178,8 +180,8 @@ static void altr_i2c_init(struct altr_i2c_dev *idev)
+  */
+ static void altr_i2c_transfer(struct altr_i2c_dev *idev, u32 data)
+ {
+-	/* On the last byte to be transmitted, send STOP */
+-	if (idev->msg_len == 1)
++	/* On the last byte to be transmitted, send STOP if asked to */
++	if (idev->msg_len == 1 && idev->send_stop)
+ 		data |= ALTR_I2C_TFR_CMD_STO;
+ 	if (idev->msg_len > 0)
+ 		writel(data, idev->base + ALTR_I2C_TFR_CMD);
+@@ -284,13 +286,18 @@ static irqreturn_t altr_i2c_isr(int irq, void *_dev)
+ 	}
+ 
+ 	if (finish) {
+-		/* Wait for the Core to finish */
+-		ret = readl_poll_timeout_atomic(idev->base + ALTR_I2C_STATUS,
+-						status,
+-						!(status & ALTR_I2C_STAT_CORE),
+-						1, ALTR_I2C_TIMEOUT);
+-		if (ret)
+-			dev_err(idev->dev, "message timeout\n");
++		/*
++		 * Wait for the Core to finish. Without a STOP the core stays
++		 * busy, holding the bus for the next message's repeated START.
++		 */
++		if (idev->send_stop || idev->msg_err) {
++			ret = readl_poll_timeout_atomic(idev->base + ALTR_I2C_STATUS,
++							status,
++							!(status & ALTR_I2C_STAT_CORE),
++							1, ALTR_I2C_TIMEOUT);
++			if (ret)
++				dev_err(idev->dev, "message timeout\n");
++		}
+ 		altr_i2c_int_enable(idev, ALTR_I2C_ALL_IRQ, false);
+ 		altr_i2c_int_clear(idev, ALTR_I2C_ALL_IRQ);
+ 		complete(&idev->msg_complete);
+@@ -302,7 +309,8 @@ static irqreturn_t altr_i2c_isr(int irq, void *_dev)
+ 	return IRQ_HANDLED;
+ }
+ 
+-static int altr_i2c_xfer_msg(struct altr_i2c_dev *idev, struct i2c_msg *msg)
++static int altr_i2c_xfer_msg(struct altr_i2c_dev *idev, struct i2c_msg *msg,
++			     bool last)
+ {
+ 	u32 imask = ALTR_I2C_ISR_RXOF | ALTR_I2C_ISR_ARB | ALTR_I2C_ISR_NACK;
+ 	unsigned long time_left;
+@@ -314,6 +322,13 @@ static int altr_i2c_xfer_msg(struct altr_i2c_dev *idev, struct i2c_msg *msg)
+ 	idev->msg_len = msg->len;
+ 	idev->buf = msg->buf;
+ 	idev->msg_err = 0;
++	/*
++	 * A write that is followed by another message ends without a STOP,
++	 * so that the next message starts with a repeated START. Devices
++	 * that reset their register pointer on STOP (e.g. ADV7513) need this
++	 * for a register read. Reads always end with a STOP, as before.
++	 */
++	idev->send_stop = last || (msg->flags & I2C_M_RD);
+ 	reinit_completion(&idev->msg_complete);
+ 	altr_i2c_core_enable(idev);
+ 
+@@ -341,16 +356,18 @@ static int altr_i2c_xfer_msg(struct altr_i2c_dev *idev, struct i2c_msg *msg)
+ 	mutex_lock(&idev->isr_mutex);
+ 	altr_i2c_int_enable(idev, imask, false);
+ 
+-	value = readl(idev->base + ALTR_I2C_STATUS) & ALTR_I2C_STAT_CORE;
+-	if (value)
+-		dev_err(idev->dev, "Core Status not IDLE...\n");
+-
+ 	if (time_left == 0) {
+ 		idev->msg_err = -ETIMEDOUT;
+ 		dev_dbg(idev->dev, "Transaction timed out.\n");
+ 	}
+ 
+-	altr_i2c_core_disable(idev);
++	/* Keep the core (and the bus) for the next message after no STOP. */
++	if (idev->send_stop || idev->msg_err) {
++		value = readl(idev->base + ALTR_I2C_STATUS) & ALTR_I2C_STAT_CORE;
++		if (value)
++			dev_err(idev->dev, "Core Status not IDLE...\n");
++		altr_i2c_core_disable(idev);
++	}
+ 	mutex_unlock(&idev->isr_mutex);
+ 
+ 	return idev->msg_err;
+@@ -363,7 +380,7 @@ altr_i2c_xfer(struct i2c_adapter *adap, struct i2c_msg *msgs, int num)
+ 	int i, ret;
+ 
+ 	for (i = 0; i < num; i++) {
+-		ret = altr_i2c_xfer_msg(idev, msgs++);
++		ret = altr_i2c_xfer_msg(idev, msgs++, i == num - 1);
+ 		if (ret)
+ 			return ret;
+ 	}

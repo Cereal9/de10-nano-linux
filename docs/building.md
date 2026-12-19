@@ -276,7 +276,7 @@ To move to newer Debian packages, set `DEBIAN_SNAPSHOT` to a newer time
 the latest state at or before it). Empty `DEBIAN_SNAPSHOT` installs from
 `DEBIAN_MIRROR` directly, which is not reproducible.
 
-## Kernel patch
+## Kernel patches
 
 `bsp/kernel/patches/0001-of-configfs-overlay-interface.patch` adds
 `CONFIG_OF_CONFIGFS`, the `/sys/kernel/config/device-tree/overlays/`
@@ -284,6 +284,14 @@ interface. Mainline doesn't have it, and Altera's linux-socfpga
 `socfpga-6.18.53-lts` doesn't either. `drivers/of/configfs.c` is taken
 unchanged from the Raspberry Pi kernel (`rpi-6.18.y`, commit in the patch
 header). The Kconfig and Makefile hunks were written for mainline.
+
+`bsp/kernel/patches/0002-i2c-altera-repeated-start-between-messages.patch`
+fixes mainline's `i2c-altera`, the driver for the FPGA's I2C core: it
+ended every message with a STOP, so a register read (write the register
+number, then read) became two transactions. The ADV7513 HDMI transmitter
+resets its register pointer on STOP, so every read returned register 0.
+With the patch, a write followed by another message ends with a repeated
+START instead ([milestone-f.md](milestone-f.md#f2-results)).
 
 ## Why mainline and not linux-socfpga
 
