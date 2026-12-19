@@ -36,12 +36,17 @@ and the kernel source, before any code.
 |---|---|---|---|
 | A | Platform | Reproducible Linux image and an FPGA base design loaded from Linux | Done, v0.1.0 |
 | B | Custom peripheral | Read the pot from Linux through your own Verilog block and kernel driver | Done 2026-12-14 (not yet released: that's D) |
-| C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | Planning: [milestone-c.md](milestone-c.md) (draft) |
+| C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | In progress: C1–C6 done 2026-12-19, knob-to-screen delay to measure ([milestone-c.md](milestone-c.md)) |
 | D | Release v0.2.0 | Checkpoint: the ADC system with web plot as a documented release | Not started |
 | E | Accelerator | FFT and filter in the FPGA on the live stream; spectrum view; benchmark against the ARM | Not started |
 | F | HDMI display | The FPGA draws the waveform and spectrum on a monitor | Not started |
 | G | Product v1.0 | Everything together: trigger, controls, analog front end, polish, release | Not started |
 | H | Camera (after v1.0) | A second front end: camera frames through the same DMA, driver and HDMI path | Later |
+
+Each milestone's signal chain: pink blocks are new in that milestone,
+white blocks are reused from earlier ones, blue blocks are board hardware.
+
+![Milestone progression: one row per milestone A to H with its status, showing the blocks of its signal chain, new ones in pink and reused ones in white, from the platform's PIOs through the ADC controller and IIO driver, DMA streaming and web plot, FFT, HDMI output, to the camera front end](progression.svg)
 
 ## The flow: scope first, camera later
 

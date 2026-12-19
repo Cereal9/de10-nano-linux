@@ -148,13 +148,16 @@ DE10-Nano GHRD `.qsf`.
 
 ## hw/adc
 
-`hw/base` plus the LTC2308 ADC (milestone B). Same PIOs at the same
-addresses, and:
+`hw/base` plus the LTC2308 ADC (milestones B and C). Same PIOs at the
+same addresses, and:
 
 | Address | Block | What |
 |---|---|---|
 | `0xFF200040` | `adc_regs` (`hw/ip/ltc2308/rtl/ltc2308_regs.v`), 16 registers | ID, CTRL, STATUS, DIV, DATA0; map in [milestone-b.md](milestone-b.md#4-register-block-and-interrupt) |
 | GIC SPI 40 | `f2h_irq0[0]` | `adc_regs` interrupt, level-high while a sample is ready and the IRQ is enabled |
+| `0xFF200080` | `adc_stream` (`hw/ip/ltc2308/rtl/adc_stream.v`), 16 registers | every sample into a FIFO, and in DMA mode into a ring buffer in DDR; map in [milestone-c.md](milestone-c.md#register-map-adc_stream-at-0xff200080) |
+| GIC SPI 41 | `f2h_irq0[1]` | `adc_stream` interrupt: FIFO threshold, or one block written by DMA |
+| FPGA-to-HPS bridge | `adc_stream.m0`, 64 bits | the DMA's write master; sees DDR at its physical address from 0 |
 
 Outside Platform Designer, in the top level: `ltc2308_ctrl` drives the ADC
 pins, takes its run bit and sample period from `adc_regs`, and hands each
@@ -189,6 +192,13 @@ ordinary Linux devices, using mainline drivers (`gpio-altera`, `leds-gpio`,
 | `LED[7:0]` | `/sys/class/leds/de10:green:led0..7` | LED0 blinks a heartbeat |
 | `KEY[1:0]` | input device `de10-keys`, `KEY_PROG1`/`KEY_PROG2` | `evtest` |
 | `SW[3:0]` | GPIO lines `SW0`..`SW3` | `sudo gpioget`, `sudo gpiomon` |
+
+The diagram shows this for `hw/adc`, whose overlay has the same three
+PIOs plus the ADC node. Each node is added under `base_fpga_region` in
+the base tree, and the kernel binds a driver to it by its `compatible`
+string:
+
+![Device tree: the base tree loaded by U-Boot, with the FPGA manager, bridges and base_fpga_region; the hw/adc overlay added under base_fpga_region at runtime with the LED, switch and key PIOs, the ADC registers, leds and keys nodes; and the driver and Linux interface each node produces](device-tree.svg)
 
 `make dtbs` builds the overlay into `out/overlays/base.dtbo`, and the image
 installs it in `/usr/lib/firmware/overlays/`. The bitstream isn't in the
