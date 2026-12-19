@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 /*
  * IIO driver for the LTC2308 ADC controller in the hw/adc FPGA design
- * (de10-nano-linux, milestone B step 6).
+ * (de10-nano-linux, milestone B step 6; streaming added in milestone C,
+ * step C1).
  *
  * The ADC chip itself is driven by Verilog in the FPGA
  * (hw/ip/ltc2308/rtl/ltc2308_ctrl.v), which samples ADC_IN0 continuously.
@@ -39,19 +40,88 @@
  * So each read costs exactly one interrupt, and the sample is newer than the
  * read call. Because the chip is pipelined, it can still have been converted
  * up to two sample periods before the read returns.
+ *
+ * Streaming (milestone C1). The device tree node's second register range
+ * and interrupt are adc_stream (hw/ip/ltc2308/rtl/adc_stream.v), which keeps
+ * every sample in a 1024-word FIFO:
+ *
+ *   0x00 ID        0x5354_0100: "ST", version 1.0 (1.1 adds DMA mode, below)
+ *   0x04 CTRL      [0] EN (0 -> 1: empty the FIFO, SEQ = 0), [1] IRQ_EN,
+ *                  [3] PATTERN (store SEQ[11:0] instead of the sample)
+ *   0x08 STATUS    [0] THR (LEVEL >= THRESH, live), [1] OVF (write 1 to clear)
+ *   0x0C LEVEL     words in the FIFO
+ *   0x10 THRESH    LEVEL that raises the interrupt
+ *   0x14 FIFO_DATA reading pops one word (0 if empty)
+ *   0x18 SEQ       sequence number of the next sample
+ *
+ * Each word: [31:16] SEQ, [15] VALID, [14:12] channel, [11:0] sample.
+ *
+ * Userspace sees the standard IIO buffer:
+ *   scan_elements/in_voltage0_en     1 to include the channel
+ *   buffer/length, buffer/enable     size of the kernel FIFO, start/stop
+ *   /dev/iio:deviceN                 the words, 4 bytes each
+ *
+ * The channel is 12 bits stored in 32 ("le:u12/32>>0"), so standard IIO
+ * tools mask the sample out of each word. The upper bits are the sequence
+ * number: sw/seqcheck reads them to prove no sample was lost.
+ *
+ *   buffer/enable = 1    THRESH = 512, CTRL = EN | IRQ_EN (fresh start)
+ *   every 512 samples    FPGA: THR, irq line high --> threaded handler:
+ *                                                     n = LEVEL
+ *                                                     read n words (readsl)
+ *                                                     push them to the buffer
+ *                        LEVEL < THRESH: line low <-- (drained)
+ *   buffer/enable = 0    CTRL = 0, then wait for a running drain to end
+ *
+ * DMA mode (milestone C step C4, adc_stream version 1.1 and later). The
+ * FPGA writes the words itself into a ring buffer in DDR, through the
+ * FPGA-to-HPS bridge, and interrupts once per block that has landed:
+ *
+ *   0x08 STATUS    [0] THR: a block landed (sticky, write 1 to clear),
+ *                  [2] ERR: a write got an error response, [3] IDLE: no
+ *                  write in flight
+ *   0x20 DMA_BASE, 0x24 DMA_SIZE, 0x28 DMA_BLOCK   the ring (set while stopped)
+ *   0x2C DMA_WPTR  offset below which every word has landed
+ *   0x30 DMA_RPTR  offset this driver has read up to
+ *
+ *   probe                dma_alloc_coherent: guard | ring (256 KiB) | guard;
+ *                        the guards are filled with a pattern
+ *   buffer/enable = 1    BASE, SIZE, BLOCK (4 KiB); CTRL = EN | IRQ_EN | DMA
+ *   every 4 KiB landed   irq --> threaded handler: clear THR, read WPTR,
+ *                                push [RPTR, WPTR) to the buffer, write RPTR
+ *   buffer/enable = 0    CTRL = 0, wait for IDLE, push the tail, check the
+ *                        guards are untouched
+ *
+ * THR is cleared before WPTR is read, so a block that lands while the
+ * handler works raises the line again. The ring is uncached
+ * (dma_alloc_coherent on this CPU), so what the CPU reads is what the FPGA
+ * wrote; the FPGA raises THR only after the write responses are back (see
+ * docs/milestone-c.md, choice 7). The module parameter `dma` (default 1)
+ * chooses DMA or FIFO mode at each buffer start.
+ *
+ * While the buffer runs, in_voltage0_raw returns -EBUSY (standard IIO).
+ * Without a second range in the device tree (milestone B's overlay), the
+ * driver works as before, with no buffer.
  */
 
 #include <linux/bits.h>
 #include <linux/completion.h>
+#include <linux/dma-mapping.h>
 #include <linux/interrupt.h>
 #include <linux/io.h>
+#include <linux/iopoll.h>
 #include <linux/jiffies.h>
+#include <linux/ktime.h>
+#include <linux/math64.h>
 #include <linux/mod_devicetable.h>
 #include <linux/module.h>
 #include <linux/mutex.h>
 #include <linux/platform_device.h>
+#include <linux/sizes.h>
 
+#include <linux/iio/buffer.h>
 #include <linux/iio/iio.h>
+#include <linux/iio/kfifo_buf.h>
 
 #define LTC2308_REG_ID		0x00
 #define LTC2308_REG_CTRL	0x04
@@ -70,11 +140,85 @@
 /* The FPGA design clocks the controller from FPGA_CLK1_50. */
 #define LTC2308_CLK_HZ		50000000U
 
+/* adc_stream, the second register range. */
+#define STREAM_REG_ID		0x00
+#define STREAM_REG_CTRL		0x04
+#define STREAM_REG_STATUS	0x08
+#define STREAM_REG_LEVEL	0x0c
+#define STREAM_REG_THRESH	0x10
+#define STREAM_REG_FIFO		0x14
+#define STREAM_REG_SEQ		0x18
+#define STREAM_REG_DMA_BASE	0x20
+#define STREAM_REG_DMA_SIZE	0x24
+#define STREAM_REG_DMA_BLOCK	0x28
+#define STREAM_REG_DMA_WPTR	0x2c
+#define STREAM_REG_DMA_RPTR	0x30
+
+#define STREAM_ID_PART		0x5354	/* "ST", ID[31:16] */
+#define STREAM_CTRL_EN		BIT(0)
+#define STREAM_CTRL_IRQ_EN	BIT(1)
+#define STREAM_CTRL_DMA		BIT(2)
+#define STREAM_CTRL_PATTERN	BIT(3)
+#define STREAM_STATUS_THR	BIT(0)
+#define STREAM_STATUS_OVF	BIT(1)
+#define STREAM_STATUS_ERR	BIT(2)
+#define STREAM_STATUS_IDLE	BIT(3)
+#define STREAM_LEVEL_MASK	GENMASK(10, 0)
+#define STREAM_WORD_VALID	BIT(15)
+#define STREAM_FIFO_WORDS	1024
+#define STREAM_THRESH		512	/* half the FIFO: 5 ms at 100 ksps */
+#define STREAM_SEQ(w)		((w) >> 16)
+
+/* DMA mode (docs/milestone-c.md, choice 3). */
+#define DMA_RING_BYTES		SZ_256K	/* 2.6 s at 100 ksps */
+#define DMA_BLOCK_BYTES		SZ_4K	/* 1024 samples: one interrupt */
+#define DMA_GUARD_BYTES		SZ_4K	/* before and after the ring */
+#define DMA_GUARD_WORD		0xa5c3a5c3	/* never a sample: VALID clear */
+#define DMA_IDLE_TIMEOUT_US	10000
+
+static bool pattern;
+module_param(pattern, bool, 0644);
+MODULE_PARM_DESC(pattern,
+		 "Stream test data (the sequence number) instead of ADC samples; read when the buffer starts");
+
+static bool bounce = true;
+module_param(bounce, bool, 0644);
+MODULE_PARM_DESC(bounce,
+		 "DMA mode: memcpy each stretch of the uncached ring to a cached buffer before reading it word by word (C7 measurement)");
+
+static bool dma = true;
+module_param(dma, bool, 0644);
+MODULE_PARM_DESC(dma,
+		 "Stream by DMA into a ring in memory (1) or through the FIFO (0), if the FPGA has DMA; read when the buffer starts");
+
 struct ltc2308 {
 	void __iomem *base;
 	struct completion done;	/* the IRQ handler took a sample */
 	struct mutex lock;	/* one read (or rate change) at a time */
 	u32 sample;		/* written by the IRQ handler */
+
+	struct platform_device *pdev;
+	void __iomem *stream;	/* adc_stream, or NULL (no buffer) */
+	int stream_irq;
+	u64 words;		/* pushed since the buffer started */
+	u32 overflows;		/* times OVF was found set */
+	u64 work_ns;		/* time in the handlers' copy loops (C7) */
+	u32 fifo[STREAM_FIFO_WORDS];	/* one drain, read by readsl() */
+
+	/* DMA mode: only if the FPGA has it (adc_stream 1.1 and later). */
+	bool dma_hw;		/* the FPGA has DMA (STATUS.IDLE exists) */
+	bool has_dma;		/* ...and the ring is allocated */
+	bool dma_on;		/* this buffer run uses DMA */
+	void *dma_buf;		/* guard | ring | guard, uncached */
+	dma_addr_t dma_buf_addr;
+	u32 *ring;		/* dma_buf + DMA_GUARD_BYTES */
+	u32 rptr;		/* byte offset read up to */
+	u16 next_seq;		/* SEQ the next word should have */
+	u64 blocks;		/* interrupts that found data */
+	u32 seq_gaps;		/* jumps in SEQ (lost samples) */
+	u64 seq_lost;		/* samples missing across those jumps */
+	u32 invalid;		/* ring words with VALID clear */
+	bool err_seen;
 };
 
 static irqreturn_t ltc2308_irq(int irq, void *data)
@@ -140,9 +284,13 @@ static int ltc2308_read_raw(struct iio_dev *indio_dev,
 
 	switch (mask) {
 	case IIO_CHAN_INFO_RAW:
+		/* Not while the buffer runs: -EBUSY, as IIO drivers do. */
+		if (!iio_device_claim_direct(indio_dev))
+			return -EBUSY;
 		mutex_lock(&st->lock);
 		ret = ltc2308_read_sample(st, val);
 		mutex_unlock(&st->lock);
+		iio_device_release_direct(indio_dev);
 		return ret ? ret : IIO_VAL_INT;
 
 	case IIO_CHAN_INFO_SCALE:
@@ -194,8 +342,357 @@ static const struct iio_chan_spec ltc2308_channels[] = {
 		.info_mask_separate = BIT(IIO_CHAN_INFO_RAW),
 		.info_mask_shared_by_type = BIT(IIO_CHAN_INFO_SCALE),
 		.info_mask_shared_by_all = BIT(IIO_CHAN_INFO_SAMP_FREQ),
+		/* In the buffer: the whole FPGA word, the sample in [11:0]. */
+		.scan_index = 0,
+		.scan_type = {
+			.sign = 'u',
+			.realbits = 12,
+			.storagebits = 32,
+			.shift = 0,
+			.endianness = IIO_CPU,
+		},
 	},
 };
+
+static const unsigned long ltc2308_scan_masks[] = { BIT(0), 0 };
+
+/* ---- Streaming (adc_stream) ------------------------------------------- */
+
+/*
+ * Threaded handler: the line is a level that stays high until the FIFO is
+ * below THRESH, so IRQF_ONESHOT keeps it masked while this drains it.
+ * Samples keep arriving meanwhile; LEVEL is read once, and anything that
+ * comes in after that waits for the next interrupt.
+ */
+static void ltc2308_check_ovf(struct iio_dev *indio_dev, u32 status)
+{
+	struct ltc2308 *st = iio_priv(indio_dev);
+
+	if (status & STREAM_STATUS_OVF) {
+		st->overflows++;
+		dev_warn_ratelimited(indio_dev->dev.parent,
+				     "stream FIFO overflowed: samples lost\n");
+		writel(STREAM_STATUS_OVF, st->stream + STREAM_REG_STATUS);
+	}
+}
+
+/*
+ * Push the ring words in [rptr, wptr) and hand them back to the FPGA by
+ * moving RPTR. Every word is checked: VALID set and SEQ one more than the
+ * last. A jump is counted (the FPGA dropped samples, OVF says so too), not
+ * fatal: the stream goes on.
+ */
+static void ltc2308_dma_take(struct iio_dev *indio_dev, u32 wptr)
+{
+	struct ltc2308 *st = iio_priv(indio_dev);
+	u64 t0 = ktime_get_ns();
+	const u32 *src;
+	u32 w, seq, end, n, i;
+
+	if (wptr >= DMA_RING_BYTES || (wptr & 3)) {
+		dev_err_ratelimited(indio_dev->dev.parent,
+				    "DMA_WPTR 0x%x outside the ring\n", wptr);
+		return;
+	}
+	while (st->rptr != wptr) {
+		/* One stretch: up to the wrap, at most a bounce buffer's worth. */
+		end = wptr > st->rptr ? wptr : DMA_RING_BYTES;
+		n = min_t(u32, (end - st->rptr) / 4, STREAM_FIFO_WORDS);
+		src = &st->ring[st->rptr / 4];
+		if (bounce) {
+			/* Burst loads from uncached memory, then cached reads. */
+			memcpy(st->fifo, src, n * 4);
+			src = st->fifo;
+		}
+		st->rptr = (st->rptr + n * 4) % DMA_RING_BYTES;
+
+		for (i = 0; i < n; i++) {
+			w = READ_ONCE(src[i]);
+			if (!(w & STREAM_WORD_VALID)) {
+				st->invalid++;
+				continue;
+			}
+			seq = STREAM_SEQ(w);
+			if (seq != st->next_seq) {
+				st->seq_gaps++;
+				st->seq_lost += (u16)(seq - st->next_seq);
+			}
+			st->next_seq = seq + 1;
+			iio_push_to_buffers(indio_dev, &w);
+			st->words++;
+		}
+	}
+	writel(st->rptr, st->stream + STREAM_REG_DMA_RPTR);
+	st->work_ns += ktime_get_ns() - t0;
+}
+
+static irqreturn_t ltc2308_dma_thread(struct iio_dev *indio_dev)
+{
+	struct ltc2308 *st = iio_priv(indio_dev);
+	u32 status, wptr;
+
+	status = readl(st->stream + STREAM_REG_STATUS);
+	if (!(status & STREAM_STATUS_THR))
+		return IRQ_NONE;
+	/* Clear first: a block landing from here on raises the line again. */
+	writel(STREAM_STATUS_THR, st->stream + STREAM_REG_STATUS);
+	wptr = readl(st->stream + STREAM_REG_DMA_WPTR);
+	ltc2308_dma_take(indio_dev, wptr);
+	st->blocks++;
+
+	if ((status & STREAM_STATUS_ERR) && !st->err_seen) {
+		st->err_seen = true;
+		dev_err(indio_dev->dev.parent,
+			"DMA write got an error response (bridge or SDRAM port)\n");
+	}
+	ltc2308_check_ovf(indio_dev, status);
+	return IRQ_HANDLED;
+}
+
+static irqreturn_t ltc2308_stream_thread(int irq, void *data)
+{
+	struct iio_dev *indio_dev = data;
+	struct ltc2308 *st = iio_priv(indio_dev);
+	u32 status, n, i;
+	u64 t0;
+
+	if (st->dma_on)
+		return ltc2308_dma_thread(indio_dev);
+	t0 = ktime_get_ns();
+
+	status = readl(st->stream + STREAM_REG_STATUS);
+	n = readl(st->stream + STREAM_REG_LEVEL) & STREAM_LEVEL_MASK;
+	if (!(status & STREAM_STATUS_THR) && n == 0)
+		return IRQ_NONE;
+	n = min_t(u32, n, STREAM_FIFO_WORDS);
+
+	/*
+	 * readsl(): n reads of the same address, no barrier between them.
+	 * FIFO_DATA pops on every read, so this is the whole transfer.
+	 */
+	readsl(st->stream + STREAM_REG_FIFO, st->fifo, n);
+
+	for (i = 0; i < n; i++) {
+		if (!(st->fifo[i] & STREAM_WORD_VALID))
+			break;	/* can't happen: LEVEL said it was there */
+		iio_push_to_buffers(indio_dev, &st->fifo[i]);
+	}
+	st->words += i;
+	st->work_ns += ktime_get_ns() - t0;
+	ltc2308_check_ovf(indio_dev, status);
+	return IRQ_HANDLED;
+}
+
+/* Handler copy time per sample, in ns (C7: where the CPU time goes). */
+static u32 ltc2308_ns_per_sample(struct ltc2308 *st)
+{
+	return st->words ? (u32)div64_u64(st->work_ns, st->words) : 0;
+}
+
+/* CTRL = 0 and wait until no DMA write is in flight. */
+static int ltc2308_stream_halt(struct ltc2308 *st)
+{
+	u32 status;
+
+	writel(0, st->stream + STREAM_REG_CTRL);
+	if (!st->dma_hw)
+		return 0;	/* version 1.0: no DMA, nothing in flight */
+	return readl_poll_timeout(st->stream + STREAM_REG_STATUS, status,
+				  status & STREAM_STATUS_IDLE, 10,
+				  DMA_IDLE_TIMEOUT_US);
+}
+
+/* Guard words changed since probe (0: the FPGA stayed inside the ring). */
+static unsigned int ltc2308_guard_check(struct ltc2308 *st)
+{
+	u32 *buf = st->dma_buf;
+	unsigned int i, n = DMA_GUARD_BYTES / 4, bad = 0;
+	u32 *after = buf + (DMA_GUARD_BYTES + DMA_RING_BYTES) / 4;
+
+	for (i = 0; i < n; i++) {
+		bad += READ_ONCE(buf[i]) != DMA_GUARD_WORD;
+		bad += READ_ONCE(after[i]) != DMA_GUARD_WORD;
+	}
+	return bad;
+}
+
+static int ltc2308_buffer_postenable(struct iio_dev *indio_dev)
+{
+	struct ltc2308 *st = iio_priv(indio_dev);
+	u32 ctrl = STREAM_CTRL_EN | STREAM_CTRL_IRQ_EN;
+
+	if (pattern)
+		ctrl |= STREAM_CTRL_PATTERN;
+	st->words = 0;
+	st->overflows = 0;
+	st->work_ns = 0;
+	st->dma_on = st->has_dma && dma;
+	if (st->dma_on) {
+		/* The ring's shape only takes writes while stopped and idle. */
+		if (ltc2308_stream_halt(st))
+			return -EBUSY;
+		st->rptr = 0;
+		st->next_seq = 0;
+		st->blocks = 0;
+		st->seq_gaps = 0;
+		st->seq_lost = 0;
+		st->invalid = 0;
+		st->err_seen = false;
+		writel((u32)st->dma_buf_addr + DMA_GUARD_BYTES,
+		       st->stream + STREAM_REG_DMA_BASE);
+		writel(DMA_RING_BYTES, st->stream + STREAM_REG_DMA_SIZE);
+		writel(DMA_BLOCK_BYTES, st->stream + STREAM_REG_DMA_BLOCK);
+		ctrl |= STREAM_CTRL_DMA;
+	}
+	writel(STREAM_THRESH, st->stream + STREAM_REG_THRESH);
+	/* EN was 0, so this is a fresh start: empty FIFO, SEQ from 0. */
+	writel(ctrl, st->stream + STREAM_REG_CTRL);
+	return 0;
+}
+
+/*
+ * After this returns, the IIO core unlinks the buffer and may free it, and
+ * iio_push_to_buffers() walks that list without a lock. So: stop the FPGA
+ * (no new interrupt), then wait for a drain that is still running to end.
+ * Only then are st->words and st->overflows final.
+ */
+static int ltc2308_buffer_predisable(struct iio_dev *indio_dev)
+{
+	struct ltc2308 *st = iio_priv(indio_dev);
+
+	struct device *dev = indio_dev->dev.parent;
+	int idle;
+
+	idle = ltc2308_stream_halt(st);
+	synchronize_irq(st->stream_irq);
+	if (!st->dma_on) {
+		dev_info(dev, "stream stopped: %llu samples pushed, %u overflows, handler %u ns/sample\n",
+			 st->words, st->overflows, ltc2308_ns_per_sample(st));
+		return 0;
+	}
+
+	if (idle)
+		dev_err(dev, "DMA not idle %u us after stopping\n",
+			DMA_IDLE_TIMEOUT_US);
+	else	/* the words that landed after the last block */
+		ltc2308_dma_take(indio_dev,
+				 readl(st->stream + STREAM_REG_DMA_WPTR));
+	dev_info(dev,
+		 "DMA stream stopped: %llu samples pushed, %llu blocks, %u overflows, %u SEQ gaps (%llu lost), %u invalid, guard words changed: %u, handler %u ns/sample%s\n",
+		 st->words, st->blocks, st->overflows, st->seq_gaps,
+		 st->seq_lost, st->invalid, ltc2308_guard_check(st),
+		 ltc2308_ns_per_sample(st),
+		 st->err_seen ? ", WRITE ERRORS" : "");
+	return 0;
+}
+
+static const struct iio_buffer_setup_ops ltc2308_buffer_ops = {
+	.postenable = ltc2308_buffer_postenable,
+	.predisable = ltc2308_buffer_predisable,
+};
+
+/* Runs before the ring is freed (registered after it was allocated). */
+static void ltc2308_stream_stop(void *data)
+{
+	struct ltc2308 *st = data;
+
+	if (ltc2308_stream_halt(st) && st->has_dma)
+		dev_crit(&st->pdev->dev, "DMA still busy while freeing its ring\n");
+}
+
+/*
+ * DMA ring, with a guard block on each side filled with a pattern, so a
+ * write outside the ring shows when the stream stops. 264 KiB: well inside
+ * the 4 MiB the page allocator can give without CMA.
+ */
+static int ltc2308_dma_probe(struct device *dev, struct ltc2308 *st)
+{
+	size_t len = DMA_RING_BYTES + 2 * DMA_GUARD_BYTES;
+	u32 *buf;
+	unsigned int i;
+	int ret;
+
+	/* The FPGA master's address is 32 bits; SDRAM is the bottom 1 GiB. */
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return ret;
+	st->dma_buf = dmam_alloc_coherent(dev, len, &st->dma_buf_addr,
+					  GFP_KERNEL);
+	if (!st->dma_buf)
+		return -ENOMEM;
+	buf = st->dma_buf;
+	for (i = 0; i < len / 4; i++)
+		buf[i] = DMA_GUARD_WORD;
+	st->ring = buf + DMA_GUARD_BYTES / 4;
+	st->has_dma = true;
+	return 0;
+}
+
+/*
+ * Set up the buffer if the device tree gives adc_stream (entry 1). Returns
+ * 0 with st->stream NULL if it doesn't: milestone B's overlay.
+ */
+static int ltc2308_stream_probe(struct platform_device *pdev,
+				struct iio_dev *indio_dev)
+{
+	struct device *dev = &pdev->dev;
+	struct ltc2308 *st = iio_priv(indio_dev);
+	struct resource *res;
+	u32 id;
+	int irq, ret;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 1);
+	if (!res)
+		return 0;
+	st->stream = devm_ioremap_resource(dev, res);
+	if (IS_ERR(st->stream))
+		return PTR_ERR(st->stream);
+
+	id = readl(st->stream + STREAM_REG_ID);
+	if ((id >> 16) != STREAM_ID_PART)
+		return dev_err_probe(dev, -ENODEV,
+				     "unexpected stream ID 0x%08x (wrong FPGA design?)\n", id);
+
+	/* Known state: stopped, OVF clear, no DMA write in flight. */
+	st->pdev = pdev;
+	st->dma_hw = (id & 0xffff) >= 0x0101;	/* version 1.1 added DMA */
+	if (ltc2308_stream_halt(st))
+		return dev_err_probe(dev, -EBUSY, "stream DMA not idle\n");
+	writel(STREAM_STATUS_OVF | STREAM_STATUS_THR,
+	       st->stream + STREAM_REG_STATUS);
+
+	if (st->dma_hw) {
+		ret = ltc2308_dma_probe(dev, st);
+		if (ret)
+			return dev_err_probe(dev, ret, "can't allocate the DMA ring\n");
+	}
+	/* After the ring: devm runs this first, before freeing it. */
+	ret = devm_add_action_or_reset(dev, ltc2308_stream_stop, st);
+	if (ret)
+		return ret;
+
+	irq = platform_get_irq(pdev, 1);
+	if (irq < 0)
+		return irq;
+	st->stream_irq = irq;
+	ret = devm_request_threaded_irq(dev, irq, NULL, ltc2308_stream_thread,
+					IRQF_ONESHOT, "ltc2308-stream", indio_dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "can't request stream IRQ %d\n", irq);
+
+	ret = devm_iio_kfifo_buffer_setup(dev, indio_dev, &ltc2308_buffer_ops);
+	if (ret)
+		return ret;
+	indio_dev->available_scan_masks = ltc2308_scan_masks;
+
+	dev_info(dev, "stream v%u.%u, %u-word FIFO, IRQ %d\n",
+		 (id >> 8) & 0xff, id & 0xff, STREAM_FIFO_WORDS, irq);
+	if (st->has_dma)
+		dev_info(dev, "DMA ring %u KiB at %pad, %u KiB blocks\n",
+			 DMA_RING_BYTES / SZ_1K, &st->dma_buf_addr,
+			 DMA_BLOCK_BYTES / SZ_1K);
+	return 0;
+}
 
 /* On unbind or overlay removal: leave the IRQ disarmed. */
 static void ltc2308_disarm(void *data)
@@ -250,6 +747,11 @@ static int ltc2308_probe(struct platform_device *pdev)
 	indio_dev->modes = INDIO_DIRECT_MODE;
 	indio_dev->channels = ltc2308_channels;
 	indio_dev->num_channels = ARRAY_SIZE(ltc2308_channels);
+
+	/* After modes is set: the buffer setup adds INDIO_BUFFER_SOFTWARE. */
+	ret = ltc2308_stream_probe(pdev, indio_dev);
+	if (ret)
+		return ret;
 
 	ret = devm_iio_device_register(dev, indio_dev);
 	if (ret)
