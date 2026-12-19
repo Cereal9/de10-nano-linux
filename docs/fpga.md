@@ -63,8 +63,10 @@ Verilog; `build-fpga.sh` points Platform Designer at `ip/` with
 `bsp/scripts/build-fpga.sh` copies the design to `out/build/fpga/<name>/`,
 generates the Platform Designer system, runs synthesis, the HPS DDR3 pin
 assignment script, fit, assembly and timing analysis, and converts the
-`.sof` to a `.rbf`. It stops if timing isn't met. Logs are in the build
-directory, one per step.
+`.sof` to a `.rbf`. It stops if timing isn't met, and if Quartus ignored
+any constraint in the design's own `.sdc` (a clock or pin name that
+matches nothing): Quartus only warns about those and leaves the paths
+unchecked. Logs are in the build directory, one per step.
 
 ## Simulate
 

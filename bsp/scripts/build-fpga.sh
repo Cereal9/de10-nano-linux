@@ -91,6 +91,14 @@ if grep -qE 'Critical Warning.*(Timing requirements not met|not fully constraine
 	grep -E 'Critical Warning' sta.log | sort -u | head -10
 	die "timing not met (see $build/sta.log and output_files/$top.sta.rpt)"
 fi
+# A constraint in our own .sdc that matches nothing (a wrong clock or pin
+# name) is only a warning to Quartus: it drops the constraint and those
+# paths go unchecked, yet the build passes. Treat any warning about it as
+# an error. Generated IP .sdc files (hps_sdram_p0.sdc) have known ones.
+if grep -E "^Warning \([0-9]+\): .* at $top\.sdc\(" sta.log >sdc-warnings.log; then
+	cat sdc-warnings.log
+	die "$top.sdc has constraints Quartus ignored (see $build/sdc-warnings.log)"
+fi
 
 log "Convert to .rbf (compression: $RBF_COMPRESS)"
 opt=()
