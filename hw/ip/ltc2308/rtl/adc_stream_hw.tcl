@@ -2,10 +2,10 @@
 # Platform Designer component for adc_stream.v (milestone C steps C1, C3).
 #
 # Same idea as ltc2308_regs_hw.tcl: describes the module's ports so
-# soc_system.tcl can add it. adc_stream instantiates sync_fifo, which lives
-# with the shared blocks in hw/ip/common/rtl/, and dma_writer, beside it;
-# build-fpga.sh copies both directories into the build, so the relative
-# path below finds sync_fifo there too.
+# soc_system.tcl can add it. adc_stream instantiates sync_fifo and
+# dma_writer, which live with the shared blocks in hw/ip/common/rtl/ (the
+# FFT's fft_regs uses them too); build-fpga.sh copies both directories into
+# the build, so the relative paths below find them there.
 #
 # Interfaces:
 #   clock      clk
@@ -35,7 +35,7 @@ set_module_property INSTANTIATE_IN_SYSTEM_MODULE true
 add_fileset QUARTUS_SYNTH QUARTUS_SYNTH "" ""
 set_fileset_property QUARTUS_SYNTH TOP_LEVEL adc_stream
 add_fileset_file adc_stream.v VERILOG PATH adc_stream.v TOP_LEVEL_FILE
-add_fileset_file dma_writer.v VERILOG PATH dma_writer.v
+add_fileset_file dma_writer.v VERILOG PATH ../../common/rtl/dma_writer.v
 add_fileset_file sync_fifo.v VERILOG PATH ../../common/rtl/sync_fifo.v
 
 add_parameter AW INTEGER 10

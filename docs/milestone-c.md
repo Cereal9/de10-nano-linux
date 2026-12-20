@@ -323,7 +323,7 @@ checked, nothing written outside the ring (the board runs are in
 
 | File | What |
 |---|---|
-| `hw/ip/ltc2308/rtl/dma_writer.v`, `tb/tb_dma_writer.v` | The write master alone, behind a FIFO, against a memory model |
+| `hw/ip/common/rtl/dma_writer.v`, `tb/tb_dma_writer.v` (in `hw/ip/ltc2308/` until E4 moved them to `common/`) | The write master alone, behind a FIFO, against a memory model |
 | `hw/ip/ltc2308/rtl/adc_stream.v` | Version 1.1: DMA mode, the C3 registers and guards ([register map](#register-map-adc_stream-at-0xff200080)), `dma_writer` inside, its master exported as `m0` |
 | `hw/ip/ltc2308/tb/tb_adc_stream.v` | Adds the C3 registers in FIFO mode, and DMA mode with no ring (FIFO_DATA returns 0, the FIFO fills, OVF) |
 | `hw/ip/ltc2308/tb/tb_adc_stream_dma.v` | DMA mode against a memory model, with a CPU model that services the block interrupt in the driver's order |
