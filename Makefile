@@ -297,20 +297,37 @@ $(OUT)/sw/fftref-neon: sw/fftref/fftref.c
 # SD card image
 
 IMAGE := $(OUT)/de10-nano.img
+# The FPGA designs' bitstreams, committed as hw/<design>/prebuilt/<design>.rbf
+# (CI has no Quartus), installed in /usr/lib/firmware where the overlays'
+# firmware-name finds them. `make prebuilt` refreshes them from out/fpga/.
+FPGA_PREBUILT := $(sort $(wildcard hw/*/prebuilt/*.rbf))
 
 .PHONY: image
-image: uboot kernel modules dtbs rootfs
+image: uboot kernel modules dtbs rootfs $(SW_TOOLS)
 	@umask 077 && printf '%s\n' "$$USER_PASSWORD" | openssl passwd -6 -stdin > $(BUILD)/password.hash
 	sudo env ROOTFS_DIR=$(ROOTFS_DIR) STAGE_DIR=$(BUILD)/stage OUT_DIR=$(OUT) \
 		IMAGE=$(IMAGE) MODULES_DIR=$(MODULES_DIR) \
 		ZIMAGE=$(OUT)/zImage DTB=$(DTB) OVERLAYS_DIR=$(OUT)/overlays \
 		UBOOT_SFP=$(OUT)/u-boot-with-spl.sfp RBF='$(abspath $(RBF))' \
+		FPGA_PREBUILT='$(abspath $(FPGA_PREBUILT))' SW_BIN='$(abspath $(SW_TOOLS))' \
 		USER_NAME='$(USER_NAME)' PASSWORD_HASH_FILE=$(BUILD)/password.hash \
 		PASSWORD_EXPIRE=$(PASSWORD_EXPIRE) BOARD_HOSTNAME='$(BOARD_HOSTNAME)' \
 		AUTHORIZED_KEYS='$(AUTHORIZED_KEYS)' \
 		SSH_KEY_ONLY='$(SSH_KEY_ONLY)' \
 		$(SCRIPTS)/build-image.sh
 	@rm -f $(BUILD)/password.hash
+
+# Copy a design's freshly built bitstream to hw/<design>/prebuilt/ with its
+# checksum and the commit it was built from, to commit. Run after `make fpga
+# FPGA_DESIGN=<design>` on a tree with no uncommitted changes under hw/.
+.PHONY: prebuilt
+prebuilt: $(FPGA_RBF)
+	@[[ -z "$$(git status --porcelain -uall hw/ ':!hw/*/prebuilt/*')" ]] || { git status --short -uall hw/ ':!hw/*/prebuilt/*'; echo "prebuilt: commit the hw/ changes first, so the bitstream matches a commit" >&2; exit 1; }
+	@mkdir -p hw/$(FPGA_DESIGN)/prebuilt
+	cp $(FPGA_RBF) hw/$(FPGA_DESIGN)/prebuilt/
+	cd hw/$(FPGA_DESIGN)/prebuilt && sha256sum $(FPGA_DESIGN).rbf > $(FPGA_DESIGN).rbf.sha256
+	@echo "$(FPGA_DESIGN).rbf built from $$(git rev-parse --short HEAD) ($$(git log -1 --format=%cs)), Quartus $(QUARTUS_VERSION)" > hw/$(FPGA_DESIGN)/prebuilt/BUILT_FROM
+	@cat hw/$(FPGA_DESIGN)/prebuilt/BUILT_FROM
 
 # ---------------------------------------------------------------------------
 # Release: an image anyone can download. Built from a clean checkout of a
