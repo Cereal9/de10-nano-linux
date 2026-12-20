@@ -68,13 +68,13 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 | Browser | 30 frames/s, 0 lost; `scope-stream` 6–8% of one core at any timebase |
 | Knob-to-screen delay | still to measure |
 
-### Milestone F: HDMI display (in progress)
+### Milestone F: HDMI display (done)
 
 - [Milestone F](docs/milestone-f.md): the FPGA draws the scope screen on
   an HDMI monitor: video timing, the ADV7513 set up by Linux (with a fix
   to mainline `i2c-altera`), the live waveform over a grid, and a text
-  layer Linux writes, and the spectrum under the waveform; board tests
-  and results for F1–F5
+  layer Linux writes, and the spectrum under the waveform, all at
+  1280×720; board tests and results for F1–F6
 - [Video blocks](hw/ip/video/README.md): timing generator, test bars,
   the scope's capture, frame buffer and renderer, the text layer, and
   the spectrum's levels and renderer, with their testbenches

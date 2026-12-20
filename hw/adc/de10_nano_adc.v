@@ -3,14 +3,16 @@
 // register block for Linux (milestone B step 4), an LED bar graph (step 3),
 // and adc_stream, which keeps every sample in a FIFO and writes them into a
 // ring buffer in DDR by DMA, through the FPGA-to-HPS bridge (milestone C),
-// and the HDMI scope screen at 640x480: the live ADC_IN0 waveform drawn by
-// the FPGA over a graticule (milestone F).
+// and the HDMI scope screen at 1280x720 (720p, F6): the live ADC_IN0
+// waveform drawn by the FPGA over a graticule, its spectrum and a text
+// layer (milestone F).
 //
 //   SW0 up:   LED[7:0] show ADC_IN0 as a bar, 0.512 V per LED
 //             (0 V: all off, >= 3.84 V: all 8 on)
 //   SW0 down: LED[7:0] belong to led_pio, exactly as in hw/base
 //   SW[3:1]:  scope timebase, 2^SW[3:1] samples a screen column (1 to 128);
-//             at the 10 kHz default one screen is 64 ms to 8.2 s
+//             at the 10 kHz default one screen (1280 columns) is 128 ms
+//             to 16.4 s
 //
 // The ADC samples ADC_IN0 from power-up at 10 kHz (CTRL.RUN and DIV reset
 // to that), so the bar works with no software. Linux can change the rate or
@@ -32,7 +34,7 @@
 // {max, min} columns, and scope_frame_buf carries them across to the
 // pixel clock, where scope_render draws them (hw/ip/video/README.md):
 //
-//   50 MHz                                          │ pix_clk 25.175 MHz
+//   50 MHz                                          │ pix_clk 74.25 MHz
 //   sample, valid ─> scope_capture ─columns─> scope_frame_buf ─> scope_render ─> (text_render) ─> HDMI_TX_D/DE/HS/VS
 //   SW[3:1] ─2 FFs─> ^ (timebase)                   │   ^ swap         ^ x, y, DE, syncs
 //                                                   │   └──────── video_timing
@@ -45,7 +47,7 @@
 //                                                 ^ scope_render's rgb, DE, syncs
 //
 // The spectrum (F4) takes the bottom half of the screen; the waveform fits
-// the top half (scope_render with V_ACTIVE 240). fft_stream's bins go to
+// the top half (scope_render with V_ACTIVE 360 at 720p). fft_stream's bins go to
 // spec_mag, which turns each into a log level and writes whole frames into
 // a second scope_frame_buf; spec_render draws them, and a multiplexer picks
 // its pixel or scope_render's by row, as text_render's background:
@@ -61,8 +63,9 @@
 // The ADV7513 samples the pixel bus on the rising edge of HDMI_TX_CLK. The
 // bus changes on pix_clk's rising edge, so HDMI_TX_CLK is pix_clk inverted
 // (made by a DDIO output register, so it leaves the chip like the data):
-// the chip samples in the middle of each pixel, half a period (about 20 ns)
-// from either change, against the 1 ns setup and 0.7 ns hold it needs.
+// the chip samples in the middle of each pixel, half a period (6.7 ns at
+// 74.25 MHz) from either change, against the 1 ns setup and 0.7 ns hold it
+// needs.
 // The ADV7513 is powered down until Linux sets it up (F2, driver
 // adv7513-scope), so the screen stays dark until then.
 //
@@ -121,7 +124,7 @@ module de10_nano_adc (
 	reg  [2:0]  tbase_s0 = 3'd0;		// SW[3:1], two flip-flops
 	reg  [2:0]  tbase_s1 = 3'd0;
 	wire        txt_we, txt_en;		// text layer (F5)
-	wire [11:0] txt_waddr, txt_raddr;
+	wire [12:0] txt_waddr, txt_raddr;	// 160 x 45 cells (F6)
 	wire [9:0]  txt_wdata, txt_rdata;
 	wire        fft_en, fft_window, fft_pattern, fft_fir;	// FFT (E3)
 	wire [31:0] fft_frames, fft_check, fft_dropped;
@@ -253,8 +256,8 @@ module de10_nano_adc (
 
 	// --- Video -------------------------------------------------------------
 
-	// Pixel clock: 25.175 MHz from 50 MHz, fractional PLL (the integer
-	// ratios near it are 25.0 or 25.2 MHz; 640x480 asks for 25.175).
+	// Pixel clock: 74.25 MHz from 50 MHz for 1280x720 at 60 Hz (F6;
+	// 25.175 MHz for 640x480 before). Fractional PLL: 74.25 = 50 x 1.485.
 	wire pix_clk, pix_locked, pix_rst_n;
 
 	altera_pll #(
@@ -262,7 +265,7 @@ module de10_nano_adc (
 		.reference_clock_frequency ("50.0 MHz"),
 		.operation_mode            ("direct"),
 		.number_of_clocks          (1),
-		.output_clock_frequency0   ("25.175000 MHz"),
+		.output_clock_frequency0   ("74.250000 MHz"),
 		.phase_shift0              ("0 ps"),
 		.duty_cycle0               (50),
 		.pll_type                  ("General"),
@@ -286,7 +289,13 @@ module de10_nano_adc (
 	wire [11:0] vx, vy;
 	wire        v_de, v_hs, v_vs;
 
-	video_timing u_timing (			// 640x480 at 60 Hz, the defaults
+	// 1280x720 at 60 Hz, CEA-861 VIC 4: 1650 clocks a line, 750 lines,
+	// both syncs positive (F6).
+	video_timing #(
+		.H_ACTIVE (1280), .H_FP (110), .H_SYNC (40), .H_BP (220),
+		.V_ACTIVE (720),  .V_FP (5),   .V_SYNC (5),  .V_BP (20),
+		.HS_POS   (1'b1), .VS_POS (1'b1)
+	) u_timing (
 		.clk         (pix_clk),
 		.rst_n       (pix_rst_n),
 		.x           (vx),
@@ -308,10 +317,10 @@ module de10_nano_adc (
 	end
 
 	wire        col_we, sweep_done, buf_ready;
-	wire [9:0]  col_w, col_r;
+	wire [10:0] col_w, col_r;		// 1280 columns (F6)
 	wire [23:0] col_wdata, col_rdata;
 
-	scope_capture u_capture (		// trigger: rising through 2048
+	scope_capture #(.COLS(1280), .CW(11)) u_capture (	// trigger: rising through 2048
 		.clk        (clk),
 		.rst_n      (rst_n),
 		.sample     (sample),
@@ -326,7 +335,7 @@ module de10_nano_adc (
 
 	// Banks swap on the first line of vertical blanking, after the last
 	// visible pixel has been read.
-	scope_frame_buf u_frame (
+	scope_frame_buf #(.CW(11)) u_frame (
 		.wclk   (clk),
 		.wrst_n (rst_n),
 		.we     (col_we),
@@ -338,13 +347,14 @@ module de10_nano_adc (
 		.rrst_n (pix_rst_n),
 		.raddr  (col_r),
 		.rdata  (col_rdata),
-		.swap   (vy == 12'd480 && vx == 12'd0)
+		.swap   (vy == 12'd720 && vx == 12'd0)
 	);
 
 	wire [23:0] scope_rgb;
 	wire        scope_de, scope_hs, scope_vs;
 
-	scope_render #(.V_ACTIVE(240)) u_render (	// the top half (F4)
+	// The top half: 1280 x 360 (F4, F6).
+	scope_render #(.H_ACTIVE(1280), .V_ACTIVE(360), .CW(11)) u_render (
 		.clk      (pix_clk),
 		.rst_n    (pix_rst_n),
 		.x        (vx),
@@ -420,13 +430,17 @@ module de10_nano_adc (
 		.rrst_n (pix_rst_n),
 		.raddr  (lvl_r),
 		.rdata  (lvl_rdata),
-		.swap   (vy == 12'd480 && vx == 12'd0)
+		.swap   (vy == 12'd720 && vx == 12'd0)
 	);
 
 	wire [23:0] spec_rgb;
 	wire        spec_lower;
 
-	spec_render u_spec (			// the bottom half, rows 240 to 479
+	// The bottom half, rows 360 to 719: bins 2 columns wide from x = 128,
+	// 3 rows a dB (F6).
+	spec_render #(
+		.Y0 (360), .ROWS (360), .X0 (128), .CS (1), .RQ (9)
+	) u_spec (
 		.clk     (pix_clk),
 		.rst_n   (pix_rst_n),
 		.x       (vx),
@@ -445,7 +459,7 @@ module de10_nano_adc (
 
 	// 80 x 30 cells of {colour, character}, written by Linux through
 	// hdmi_text (0xFF200100) on the 50 MHz clock, read on the pixel clock.
-	text_buf u_text_buf (
+	text_buf #(.AW(13)) u_text_buf (
 		.wclk  (clk),
 		.we    (txt_we),
 		.waddr (txt_waddr),
@@ -460,7 +474,7 @@ module de10_nano_adc (
 	// the pins is four clocks. Its output registers drive the pins
 	// directly (FAST_OUTPUT_REGISTER in the .qsf puts them in the I/O
 	// cells).
-	text_render u_text (
+	text_render #(.COLS(160), .AW(13)) u_text (
 		.clk      (pix_clk),
 		.rst_n    (pix_rst_n),
 		.enable   (txt_en),

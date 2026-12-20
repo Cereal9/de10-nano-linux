@@ -142,3 +142,7 @@ set_instance_assignment -name IO_STANDARD "3.3-V LVTTL" -to HDMI_I2C_*
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_I2C_SCL
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_I2C_SDA
 set_instance_assignment -name WEAK_PULL_UP_RESISTOR ON -to HDMI_TX_INT
+
+# text_buf's initial loop blanks 8192 cells (160 x 45 at 720p, F6): above
+# Quartus's default limit of 5000 iterations for a constant loop.
+set_global_assignment -name VERILOG_CONSTANT_LOOP_LIMIT 10000

@@ -1,12 +1,12 @@
 # Milestone F plan: HDMI display
 
-**Status: in progress.** Done on the board: F2, first light
+**Status: done 2026-12-20.** Done on the board: F2, first light
 ([F2 results](#f2-results)); F3, the live waveform over a grid
 ([F3 results](#f3-results)); F5, text over the screen
 ([F5 results](#f5-results)); F4, the spectrum under the waveform, straight
-from the FPGA's FFT ([F4 results](#f4-results)). F1 is in simulation and
-the build ([F1 results](#f1-results)). F6 (higher resolution) needs the
-monitor's native resolution.
+from the FPGA's FFT ([F4 results](#f4-results)); F6, all of it at
+1280×720 ([F6 results](#f6-results)). F1 is in simulation and the build
+([F1 results](#f1-results)).
 
 Goal: a monitor plugged into the board's HDMI port shows the scope
 screen, drawn by the FPGA: first colour bars, then a grid and the live
@@ -55,7 +55,7 @@ shows anything:
 | F3 | Grid and waveform | 2026-12-19 | The trace follows the pot on the monitor over the grid; `make sim` 25 passed, 18 of 18 mutations caught; timing met ([F3 results](#f3-results)) |
 | F4 | Spectrum view | 2026-12-20 | Waveform and spectrum split on the monitor, drawn with no Linux in the path; the pot moves the DC bin, the FIR removes the interference peak; `make sim` 42 passed, 30 of 30 mutations caught; timing met; E4's and C's stream checks still pass ([F4 results](#f4-results)) |
 | F5 | Text layer | 2026-12-19 | Text from Linux (`lwpio text`) over the live trace on the monitor, all 8 colours; `make sim` 30 passed, 20 of 20 mutations caught; timing met ([F5 results](#f5-results)) |
-| F6 | Higher resolution | | |
+| F6 | 1280×720 | 2026-12-20 | The scope screen at 720p on the monitor, sysfs `vic` 4, text 160 × 45; `make sim` 46 passed (the size-dependent blocks at both sizes), 16 of 16 mutations caught; timing met at 74.25 MHz; E4's and C's stream checks still pass ([F6 results](#f6-results)) |
 
 ## Facts this plan relies on
 
@@ -495,10 +495,59 @@ with `scope-stream` stopped and the FFT's DMA off.
 | Nothing broke | `e4-test.sh` on the F4 bitstream: every PATTERN spectrum equal to the model at 365 frames/s; both rings at once, `seqcheck` 11.9 M samples, 0 lost; guard words unchanged |
 | The monitor | The waveform in the top half, the spectrum in the bottom half with the dB labels from `lwpio text` in the left margin; drawn with `scope-stream` stopped and the FFT's DMA off (no Linux in the path). **The pot moves the DC bin** with the waveform's level; **the FIR** (sysfs `fir` 1) **removes the interference peak** above its cutoff, and it comes back with `fir` 0 |
 
-### F6
+### F6. 1280×720
 
-As in [roadmap.md](roadmap.md#f-hdmi-display): a higher resolution (the
-monitor's native one, still to find).
+**One fixed mode, 1280×720 at 60 Hz (720p)** (decided 2026-12-20). Every
+monitor has its own native resolution, so F6 doesn't aim at one: 720p
+(CEA-861 VIC 4) is a mode every HDMI monitor and TV takes and scales to
+its panel, as they take 640×480 now. A prototype doesn't need more.
+Asking the monitor (EDID) and switching modes at run time needs a pixel
+clock that can change and the layout in registers: several times the
+work, left for after the release.
+
+720p, CEA-861 timing: 1280 visible + 110 front porch + 40 sync + 220
+back porch = 1650 clocks a line; 720 + 5 + 5 + 20 = 750 lines; both
+syncs positive; **74.25 MHz** pixel clock (60.00 frames a second).
+
+What changes (the blocks already take the screen size as parameters,
+F1's design choice; F6 is mostly numbers):
+
+| Part | 640×480 now | 720p |
+|---|---|---|
+| Pixel clock | 25.175 MHz, `altera_pll` | 74.25 MHz, same PLL (fractional) |
+| `video_timing` | defaults | the 720p numbers above |
+| Waveform, top half | `scope_capture` 640 columns, buffer CW 10; `scope_render` 640 × 240, divisions 64 × 30 | 1280 columns, CW 11; 1280 × 360, divisions 128 × 45. A sweep covers twice the samples at the same SW[3:1] |
+| Spectrum, bottom half | `spec_render` 512 bins in 512 columns from x = 64; 240 rows, 2 rows a dB | each bin 2 columns wide, 1024 columns from x = 128; 360 rows, 3 rows a dB (a level is 2.25 rows), 20 dB lines every 60 rows. `spec_render` gets parameters for these instead of fixed numbers |
+| Text layer | 80 × 30 cells of 8 × 16 | 160 × 45 cells (7,200; `text_buf` and its address grow to 13 bits through `text_regs` and the Platform Designer conduit). GEOM reports it, so `lwpio text` follows |
+| Constraints | | the same clock relations; HDMI_TX_CLK's half period is now 6.7 ns against the chip's 1 ns setup and 0.7 ns hold |
+| `adv7513-scope` | | no change expected (no mode-specific register); sysfs `vic` should read 4 |
+
+Block RAM grows from 39 to about 55 of 553 blocks (the waveform's two
+banks of 2,048 × 24 bits and the text's 8,192 cells). The risk is timing:
+the pixel paths have 13.5 ns instead of 39.7 ns. The renderers are
+already three or four registered stages; if a path fails, it gets one
+more stage, with the syncs delayed to match.
+
+Tests: every block testbench keeps its 640×480 run and gets a 720p one
+where the size matters (`video_timing`, `scope_render`, `spec_render`,
+`text_render`, `text_regs`); the three frame testbenches draw at 720p
+and write their pictures at that size. Mutations as before.
+
+**Done when** the testbenches pass at 720p with their mutations caught,
+timing is met at 74.25 MHz, C's and E's stream checks still pass, and on
+the monitor: 1280×720 (sysfs `vic` 4), the waveform and spectrum with
+text, the pot moving both, the FIR clearing the interference peak.
+
+#### F6 results
+
+| What | Result |
+|---|---|
+| Simulation | `make sim`: 46 passed. `video_timing`, `scope_render`, `spec_render`, `text_render` and `text_regs` run at 640×480 and at 720p (`_720` wrappers include the same testbench with other parameters); `tb_spec_frame` draws the 720p split screen (`out/build/sim/spec_frame.ppm`) |
+| A bug the 720p runs found | `scope_render` and `text_render` reset HSYNC and VSYNC to 1, right for 640×480's negative syncs but a false sync pulse for 720p's positive ones until the first frame. The syncs are no longer reset: they follow `video_timing`, which holds them idle in reset for either polarity (as `colour_bars` already did). Both testbenches now check the syncs during reset |
+| Mutations | **16 of 16 caught** in what F6 changed (`spec_render`'s bin width, offset, rows a level, 20 dB lines and divisions; the sync reset in both renderers; `text_regs`' 13-bit ADDR, wrap and ID). The first run missed 2, sync resets nothing checked in reset; now covered |
+| `hw/adc` build | Timing met: pixel clock setup slack 3.811 ns of 13.47 ns, hold 0.430 ns; HDMI_TX_CLK 4.442 ns; 50 MHz 1.014 ns. 3,572 ALMs (9 %), 51 RAM blocks (+12), 8 DSP blocks (+2). `text_buf`'s 8,192-cell start-up loop needs `VERILOG_CONSTANT_LOOP_LIMIT` raised in the `.qsf` |
+| Nothing broke | `f6-test.sh` (runs `e4-test.sh`): every PATTERN spectrum equal to the model at 365 frames/s; both rings at once, `seqcheck` 11.9 M samples, 0 lost; guard words unchanged |
+| The monitor | 1280×720: `adv7513-scope` sysfs `connected 1`, `vic 4`, with no driver change; `lwpio text` reports version 1.1, 160 × 45 cells. The waveform on top, the spectrum below, the dB labels level with the grid lines; confirmed on the monitor |
 
 ## Risks
 
@@ -516,4 +565,4 @@ monitor's native one, still to find).
 ## Open questions
 
 - ~~HDMI or DVI~~: HDMI (F2).
-- The monitor's native resolution (sets the F6 target).
+- ~~The monitor's native resolution~~: not needed; F6 is fixed 720p (2026-12-20).

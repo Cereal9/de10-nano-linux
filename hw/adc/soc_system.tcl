@@ -146,8 +146,8 @@ set_instance_parameter_value hdmi_i2c FIFO_DEPTH 4
 # 80 x 30 character cells over the scope screen; the buffer and the drawing
 # are in the top level, this is only the bus side.
 add_instance hdmi_text text_regs
-set_instance_parameter_value hdmi_text COLS 80
-set_instance_parameter_value hdmi_text ROWS 30
+set_instance_parameter_value hdmi_text COLS 160
+set_instance_parameter_value hdmi_text ROWS 45
 
 # --- FFT registers and DMA (custom component: fft_regs_hw.tcl, E3, E4) ---------
 # The FFT itself (fft_stream) is in the top level, beside the samples.
