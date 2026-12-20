@@ -44,15 +44,19 @@ mkdir -p "$build"
 cd "$build"
 # Fresh copy of the sources; generated files (soc_system/, db/, output_files/)
 # stay between runs. qsys-generate is cheap, and Quartus decides what to redo.
-cp "$design"/* .
+# Files only: hw/<design>/prebuilt/ holds the committed bitstream, not sources.
+for f in "$design"/*; do
+	[[ -f $f ]] && cp "$f" .
+done
 rm -rf ip
 for rtl in "$repo"/hw/ip/*/rtl; do
+	[[ -d $rtl ]] || continue # no shared IP yet
 	ipname=$(basename "$(dirname "$rtl")")
 	mkdir -p "ip/$ipname"
 	cp -r "$rtl" "ip/$ipname/"
 done
 
-# Custom components (<name>_hw.tcl, e.g. hw/ip/ltc2308/rtl/ltc2308_regs_hw.tcl)
+# Custom components (<name>_hw.tcl, e.g. hw/ip/<ip>/rtl/<block>_hw.tcl)
 # are found in the copied ip/ tree; '$' keeps the default IP library.
 search="$PWD/ip/**/*,\$"
 

@@ -5,17 +5,14 @@
 #   make deps      install host packages (apt, needs sudo)
 #   make image     build everything -> out/de10-nano.img (+ .img.xz)
 #   make uboot | kernel | dtbs | rootfs
-#   make modules   build the out-of-tree drivers in drivers/ -> out/modules/
 #   make fpga      build hw/$(FPGA_DESIGN) -> out/fpga/<design>.rbf (Quartus)
-#   make sw        build board tools in sw/ -> out/sw/ (static ARM binaries)
-#   make sim       run the HDL testbenches in hw/ip/*/tb/ (Icarus Verilog)
-#   make wave TB=<name>  open a testbench's waveform in GTKWave
-#   make hdl-lint  Verilator lint of hw/ip/*/rtl/
-#   make hdl-view BLOCK=<module>  synthesize one block and open it in Quartus
-#   make deps-hdl  install the simulation tools (apt, needs sudo)
 #   make release   image safe to publish -> out/release/ (see docs/building.md)
 #   make check-lock  compare the built rootfs with bsp/rootfs/packages.lock
 #   make lock      update packages.lock from the built rootfs
+#   make deploy BOARD=<ip> [DESIGN=base]  install the build on a running board
+#                  for good, and make it boot DESIGN (bsp/scripts/deploy.sh)
+#   make bdt BOARD=<ip> [DESIGN=base] [FPGA=1] [REBOOT=1]  build, deploy,
+#                  board test; log in out/bdt/latest.log (bsp/scripts/bdt.sh)
 #   make lint      shellcheck all scripts
 #   make clean     remove build output, keep fetched sources and caches
 #   make distclean remove out/ and src/
@@ -158,27 +155,6 @@ kernel: check-host $(LINUX_BUILD)/.config
 	$(LINUX_MAKE) -s --no-print-directory kernelrelease > $(OUT)/kernel.release
 
 # ---------------------------------------------------------------------------
-# Out-of-tree drivers: drivers/<name>/ with a Kbuild file, built against the
-# pinned kernel. Objects go to out/build/drivers/<name>/ (MO=, so nothing is
-# written into drivers/); the .ko files are installed into MODULES_DIR
-# (lib/modules/<release>/updates/), which `make image` copies to the board,
-# and copied to out/modules/ for scp during bring-up.
-
-DRIVERS := $(patsubst %/Kbuild,%,$(sort $(wildcard drivers/*/Kbuild)))
-
-.PHONY: modules
-modules: kernel
-	@mkdir -p $(OUT)/modules
-	@for d in $(DRIVERS); do \
-		n=$$(basename $$d); \
-		echo ">> module $$n"; \
-		$(LINUX_MAKE) M=$(TOP)/$$d MO=$(BUILD)/drivers/$$n W=1 modules; \
-		$(LINUX_MAKE) M=$(TOP)/$$d MO=$(BUILD)/drivers/$$n \
-			INSTALL_MOD_PATH=$(MODULES_DIR) INSTALL_MOD_STRIP=1 modules_install; \
-		install -m 0644 $(BUILD)/drivers/$$n/*.ko $(OUT)/modules/; \
-	done
-
-# ---------------------------------------------------------------------------
 # Device tree (built against the kernel tree's includes and dtc)
 
 DTS_BOARD  := bsp/dts/socfpga_cyclone5_de10nano-bsp.dts
@@ -251,47 +227,17 @@ lock:
 
 QUARTUS_ROOTDIR ?= $(HOME)/altera_lite/$(QUARTUS_VERSION)/quartus
 FPGA_DESIGN     ?= base
-# Must match the board's MSEL switches (SW10): `lwpio msel` on the board
-# says which. 0 = plain, for SW10 all ON (MSEL 00000). See docs/fpga.md.
+# Must match the board's MSEL switches (SW10).
+# 0 = plain, for SW10 all ON (MSEL 00000). See docs/fpga.md.
 RBF_COMPRESS    ?= 0
 FPGA_RBF        := $(OUT)/fpga/$(FPGA_DESIGN).rbf
 
 .PHONY: fpga
 fpga: $(FPGA_RBF)
 
-$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/* hw/ip/*/rtl/*.v hw/ip/*/rtl/*.tcl) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
+$(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/*) $(SCRIPTS)/build-fpga.sh $(BUILD)/fpga.version
 	QUARTUS_ROOTDIR=$(QUARTUS_ROOTDIR) RBF_COMPRESS=$(RBF_COMPRESS) \
 		$(SCRIPTS)/build-fpga.sh hw/$(FPGA_DESIGN) $(BUILD)/fpga/$(FPGA_DESIGN) $@
-
-# ---------------------------------------------------------------------------
-# Board tools (sw/). Static, so they don't depend on the board's glibc.
-
-SW_TOOLS := $(OUT)/sw/lwpio $(OUT)/sw/seqcheck $(OUT)/sw/scope-stream
-
-.PHONY: sw
-sw: $(SW_TOOLS) $(OUT)/sw/fftref $(OUT)/sw/fftref-neon
-
-# One directory per tool: sw/<name>/<name>.c -> out/sw/<name>
-$(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
-	@mkdir -p $(@D)
-	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $<
-	$(CROSS_COMPILE)strip $@
-
-# scope-stream has its web page built in (.incbin of the file below).
-$(OUT)/sw/scope-stream: sw/scope-stream/index.html
-
-# fftref (milestone E1) needs libm, and is built twice for the benchmark:
-# plain -O2, and with the NEON unit allowed to vectorise the float loops
-# (-ffast-math: NEON's float isn't fully IEEE, so GCC only uses it with this).
-$(OUT)/sw/fftref: sw/fftref/fftref.c
-	@mkdir -p $(@D)
-	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $< -lm
-	$(CROSS_COMPILE)strip $@
-
-$(OUT)/sw/fftref-neon: sw/fftref/fftref.c
-	@mkdir -p $(@D)
-	$(CROSS_COMPILE)gcc -O3 -mfpu=neon -ffast-math -Wall -Wextra -Werror -static -o $@ $< -lm
-	$(CROSS_COMPILE)strip $@
 
 # ---------------------------------------------------------------------------
 # SD card image
@@ -303,13 +249,13 @@ IMAGE := $(OUT)/de10-nano.img
 FPGA_PREBUILT := $(sort $(wildcard hw/*/prebuilt/*.rbf))
 
 .PHONY: image
-image: uboot kernel modules dtbs rootfs $(SW_TOOLS)
+image: uboot kernel dtbs rootfs
 	@umask 077 && printf '%s\n' "$$USER_PASSWORD" | openssl passwd -6 -stdin > $(BUILD)/password.hash
 	sudo env ROOTFS_DIR=$(ROOTFS_DIR) STAGE_DIR=$(BUILD)/stage OUT_DIR=$(OUT) \
 		IMAGE=$(IMAGE) MODULES_DIR=$(MODULES_DIR) \
 		ZIMAGE=$(OUT)/zImage DTB=$(DTB) OVERLAYS_DIR=$(OUT)/overlays \
 		UBOOT_SFP=$(OUT)/u-boot-with-spl.sfp RBF='$(abspath $(RBF))' \
-		FPGA_PREBUILT='$(abspath $(FPGA_PREBUILT))' SW_BIN='$(abspath $(SW_TOOLS))' \
+		FPGA_PREBUILT='$(abspath $(FPGA_PREBUILT))' \
 		USER_NAME='$(USER_NAME)' PASSWORD_HASH_FILE=$(BUILD)/password.hash \
 		PASSWORD_EXPIRE=$(PASSWORD_EXPIRE) BOARD_HOSTNAME='$(BOARD_HOSTNAME)' \
 		AUTHORIZED_KEYS='$(AUTHORIZED_KEYS)' \
@@ -328,6 +274,30 @@ prebuilt: $(FPGA_RBF)
 	cd hw/$(FPGA_DESIGN)/prebuilt && sha256sum $(FPGA_DESIGN).rbf > $(FPGA_DESIGN).rbf.sha256
 	@echo "$(FPGA_DESIGN).rbf built from $$(git rev-parse --short HEAD) ($$(git log -1 --format=%cs)), Quartus $(QUARTUS_VERSION)" > hw/$(FPGA_DESIGN)/prebuilt/BUILT_FROM
 	@cat hw/$(FPGA_DESIGN)/prebuilt/BUILT_FROM
+
+# ---------------------------------------------------------------------------
+# Deploy to a running board: kernel modules, overlays, bitstreams, scripts and
+# units, installed by de10-deploy on the board so they survive a reboot.
+# BOARD can be set in local.mk.
+
+BOARD  ?=
+DESIGN ?= base
+
+.PHONY: deploy
+deploy: kernel dtbs
+	@[[ -n "$(BOARD)" ]] || { echo "usage: make deploy BOARD=<ip or user@ip> [DESIGN=base]" >&2; exit 1; }
+	$(SCRIPTS)/deploy.sh $(BOARD) $(DESIGN)
+
+# Build, deploy, test in one go, everything into out/bdt/latest.log, whose
+# last line is BDT PASS or BDT FAIL at <stage>. FPGA=1 also runs Quartus;
+# REBOOT=1 reboots the board before the test.
+FPGA   ?=
+REBOOT ?=
+
+.PHONY: bdt
+bdt:
+	@[[ -n "$(BOARD)" ]] || { echo "usage: make bdt BOARD=<ip or user@ip> [DESIGN=base] [FPGA=1] [REBOOT=1]" >&2; exit 1; }
+	FPGA='$(FPGA)' REBOOT='$(REBOOT)' $(SCRIPTS)/bdt.sh $(BOARD) $(DESIGN)
 
 # ---------------------------------------------------------------------------
 # Release: an image anyone can download. Built from a clean checkout of a
@@ -352,56 +322,6 @@ release:
 		$(RELEASE_DIR) de10-nano-$$(git describe --tags --always)
 
 # ---------------------------------------------------------------------------
-# HDL simulation and lint (Icarus Verilog, GTKWave, Verilator; no Quartus).
-# Shared IP lives in hw/ip/<ip>/: rtl/ for synthesizable Verilog, tb/ for
-# testbenches (tb_*.v) and simulation-only models; hw/ip/common/ holds the
-# small building blocks the others reuse. See docs/fpga.md.
-
-SIM_BUILD := $(BUILD)/sim
-SIM_TBS   := $(sort $(wildcard hw/ip/*/tb/tb_*.v))
-HDL_RTL   := $(sort $(wildcard hw/ip/*/rtl/*.v))
-HDL_PKGS  := iverilog gtkwave verilator
-
-.PHONY: deps-hdl sim wave hdl-lint hdl-view
-deps-hdl:
-	sudo apt-get install -y --no-install-recommends $(HDL_PKGS)
-
-# The FFT and FIR testbenches (hw/ip/fft) read their expected values from
-# files fftref writes into $(SIM_BUILD), built for the host first.
-FFTREF_HOST := $(BUILD)/host/fftref
-
-$(FFTREF_HOST): sw/fftref/fftref.c
-	@mkdir -p $(@D)
-	gcc -O2 -Wall -Wextra -Werror -o $@ $< -lm
-
-sim: $(FFTREF_HOST)
-	@mkdir -p $(SIM_BUILD)
-	$(FFTREF_HOST) golden $(SIM_BUILD)
-	$(SCRIPTS)/run-sim.sh $(SIM_BUILD) $(SIM_TBS)
-
-wave:
-	@[[ -n "$(TB)" ]] || { echo "usage: make wave TB=<testbench, e.g. tb_tick_gen>" >&2; exit 1; }
-	@[[ -f $(SIM_BUILD)/$(TB).vcd ]] || { echo "no $(SIM_BUILD)/$(TB).vcd: run make sim first" >&2; exit 1; }
-	@gtkw='$(firstword $(wildcard hw/ip/*/tb/$(TB).gtkw))'; \
-	echo "gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw"; \
-	gtkwave $(SIM_BUILD)/$(TB).vcd $$gtkw >/dev/null 2>&1 &
-
-# Each file is linted as a top module; -y finds the modules it instantiates
-# in the same rtl/ directory or in hw/ip/common/rtl.
-hdl-lint:
-	@command -v verilator >/dev/null || { echo "missing 'verilator' (run: make deps-hdl)" >&2; exit 1; }
-	@if [[ -z "$(HDL_RTL)" ]]; then echo "hdl-lint: no files in hw/ip/*/rtl/ yet"; fi
-	@for f in $(HDL_RTL); do \
-		echo "verilator --lint-only -Wall $$f"; \
-		verilator --lint-only -Wall -y "$$(dirname "$$f")" -y hw/ip/common/rtl "$$f"; \
-	done
-
-# Throwaway Quartus project per block, in out/build/hdl-view/<module>/.
-hdl-view:
-	@[[ -n "$(BLOCK)" ]] || { echo "usage: make hdl-view BLOCK=<module, e.g. sipo_reg>" >&2; exit 1; }
-	$(SCRIPTS)/hdl-view.sh $(BUILD)/hdl-view $(BLOCK) --gui
-
-# ---------------------------------------------------------------------------
 # Housekeeping
 
 .PHONY: lint clean distclean FORCE
@@ -415,7 +335,7 @@ clean:
 	@if findmnt -rno TARGET | grep -q '^$(BUILD)/'; then \
 		echo "clean: mounts still active under $(BUILD); unmount them first" >&2; exit 1; fi
 	@if [[ -e $(ROOTFS_DIR) || -e $(BUILD)/stage ]]; then sudo rm -rf $(ROOTFS_DIR) $(BUILD)/stage; fi
-	rm -rf $(BUILD) $(OUT)/overlays $(OUT)/modules
+	rm -rf $(BUILD) $(OUT)/overlays
 	rm -f $(OUT)/zImage $(OUT)/kernel.release $(OUT)/*.dtb $(OUT)/u-boot-with-spl.sfp \
 		$(IMAGE) $(IMAGE).xz
 

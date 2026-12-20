@@ -54,9 +54,6 @@ jobs:
       - name: Build and check release image
         run: make release
 
-      - name: Build board tools
-        run: make sw
-
       - name: Summary
         run: |
           {
@@ -73,6 +70,5 @@ jobs:
           name: de10-nano-image
           path: |
             out/release/
-            out/sw/lwpio
           retention-days: 14
           if-no-files-found: error

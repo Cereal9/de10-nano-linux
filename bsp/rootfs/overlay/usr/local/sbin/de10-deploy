@@ -1,0 +1,156 @@
+#!/bin/sh
+# SPDX-License-Identifier: GPL-2.0-only
+# Install what `make deploy` copied to the board, so it survives a reboot.
+#
+#   de10-deploy install   install /home/de10/.deploy/stage/ and boot its design
+#   de10-deploy status    what is applied, enabled and loaded
+#   de10-deploy reboot    reboot (so a deploy can be tested across a reboot)
+#
+# Run as root (sudo). It takes no paths: the stage is always the directory
+# below, laid out like the root filesystem, written by bsp/scripts/deploy.sh:
+#
+#   design                                one word: the FPGA design to boot
+#   usr/lib/firmware/<design>.rbf, overlays/<design>.dtbo
+#   usr/lib/modules/<uname -r>/updates/*.ko
+#   usr/local/bin/*                       board tools, if any
+#   usr/local/sbin/de10-*                 these scripts
+#   etc/systemd/system/de10-*             units and drop-ins
+#
+# Anything else in the stage is refused, and so is any symlink. Install
+# order: stop the design's services and remove its overlay (so a new
+# bitstream is never loaded over a running one), unload our modules, copy,
+# depmod, then enable and start the chosen design and the services that
+# require it. Everything is also logged to /var/log/de10-deploy.log.
+#
+# Note: whoever can write the stage can put a kernel module in it, so a
+# sudoers rule for this command makes that user root. Fine for a dev board
+# you own; the release image has no such rule.
+set -eu
+
+stage=/home/de10/.deploy/stage
+log=/var/log/de10-deploy.log
+cfs=/sys/kernel/config/device-tree/overlays
+fw=/usr/lib/firmware
+units=/etc/systemd/system
+
+say() { echo "de10-deploy: $*"; echo "$(date '+%F %T') $*" >>"$log"; }
+die() { say "error: $*" >&2; exit 1; }
+
+[ "$(id -u)" = 0 ] || { echo "de10-deploy: run as root (sudo)" >&2; exit 1; }
+
+# Designs: overlays that come with a bitstream of the same name.
+designs() {
+	for f in "$fw"/overlays/*.dtbo; do
+		n=$(basename "$f" .dtbo)
+		[ -f "$fw/$n.rbf" ] && echo "$n"
+	done
+	return 0
+}
+
+# Units (de10-*.service) that require de10-overlay@<design>.service.
+services_of() {
+	grep -lx "Requires=de10-overlay@$1.service" "$units"/de10-*.service 2>/dev/null |
+		xargs -r -n1 basename
+}
+
+status() {
+	echo "kernel:  $(uname -r)"
+	printf 'applied:'
+	for d in "$cfs"/*/; do [ -d "$d" ] && printf ' %s' "$(basename "$d")"; done
+	echo
+	for d in $(designs); do
+		echo "design $d: overlay unit $(systemctl is-enabled "de10-overlay@$d.service" 2>/dev/null || true)," \
+			"$(systemctl is-active "de10-overlay@$d.service" 2>/dev/null || true)"
+		for s in $(services_of "$d"); do
+			echo "  $s: $(systemctl is-enabled "$s" 2>/dev/null || true), $(systemctl is-active "$s" 2>/dev/null || true)"
+		done
+	done
+	echo "modules in updates/:"
+	for ko in /usr/lib/modules/"$(uname -r)"/updates/*.ko; do
+		[ -f "$ko" ] || continue
+		m=$(basename "$ko" .ko | tr - _)
+		if grep -q "^$m " /proc/modules; then state=loaded; else state="not loaded"; fi
+		echo "  $(basename "$ko"): $state"
+	done
+}
+
+install_stage() {
+	[ -d "$stage" ] || die "no $stage (run make deploy on the PC)"
+	[ -z "$(find "$stage" -type l)" ] || die "symlinks in $stage: refused"
+	design=$(cat "$stage/design" 2>/dev/null) || die "no $stage/design"
+	case $design in '' | *[!a-z0-9_-]*) die "bad design name '$design'" ;; esac
+	[ -f "$stage/usr/lib/firmware/overlays/$design.dtbo" ] || die "the stage has no overlays/$design.dtbo"
+	kver=$(uname -r)
+
+	# Every file must be somewhere we install to.
+	files=$(cd "$stage" && find . -type f ! -path ./design | sed 's|^\./||' | sort)
+	for f in $files; do
+		case $f in
+		usr/lib/firmware/*.rbf | usr/lib/firmware/overlays/*.dtbo) ;;
+		usr/lib/modules/"$kver"/updates/*.ko) ;;
+		usr/local/bin/* | usr/local/sbin/de10-* | etc/systemd/system/de10-*) ;;
+		usr/lib/modules/*) die "$f: modules for another kernel (this one is $kver)" ;;
+		*) die "$f: not a path de10-deploy installs to" ;;
+		esac
+	done
+	say "install $design: $(echo "$files" | wc -l) files"
+
+	# Stop every design's services, then remove every applied design
+	# overlay. Stopping de10-overlay@X removes X; an overlay applied by hand
+	# is removed directly. Never two bitstreams at once.
+	for d in $(designs); do
+		for s in $(services_of "$d"); do systemctl stop "$s" || true; done
+		systemctl stop "de10-overlay@$d.service" || true
+	done
+	for d in $(designs); do
+		[ -d "$cfs/$d" ] && /usr/local/sbin/de10-overlay remove "$d"
+	done
+
+	# Unload the modules about to be replaced (udev loads them again when
+	# the overlay adds their nodes). A module still in use stays loaded and
+	# is reported; the reboot test catches that case.
+	for f in $files; do
+		case $f in *.ko) ;; *) continue ;; esac
+		m=$(basename "$f" .ko | tr - _)
+		if grep -q "^$m " /proc/modules; then
+			modprobe -r "$m" 2>/dev/null || rmmod "$m" || say "warning: $m stays loaded"
+		fi
+	done
+
+	for f in $files; do
+		case $f in
+		usr/local/bin/* | usr/local/sbin/*) mode=0755 ;;
+		*) mode=0644 ;;
+		esac
+		install -D -o root -g root -m "$mode" "$stage/$f" "/$f"
+	done
+	depmod -a "$kver"
+	systemctl daemon-reload
+
+	# Boot the chosen design: its overlay unit and the services that
+	# require it on, every other design's off.
+	for d in $(designs); do
+		# The service list is split into words on purpose.
+		# shellcheck disable=SC2046
+		if [ "$d" = "$design" ]; then
+			systemctl enable "de10-overlay@$d.service" $(services_of "$d")
+		else
+			systemctl disable "de10-overlay@$d.service" $(services_of "$d")
+		fi
+	done
+	systemctl reset-failed 'de10-*' 2>/dev/null || true
+	systemctl start "de10-overlay@$design.service"
+	for s in $(services_of "$design"); do systemctl start "$s"; done
+	say "install $design: done"
+	status
+}
+
+case ${1:-} in
+install) install_stage ;;
+status) status ;;
+reboot) say "reboot"; systemctl reboot ;;
+*)
+	echo "usage: de10-deploy install | status | reboot" >&2
+	exit 2
+	;;
+esac

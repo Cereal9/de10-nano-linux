@@ -1,7 +1,7 @@
 # Getting started
 
-From an unopened DE10-Nano to a working scope on a monitor and in a
-browser, step by step. Allow
+From an unopened DE10-Nano to a running Linux board with an FPGA design
+loaded, step by step. Allow
 about 15 minutes with a downloaded image, or 30 to 60 minutes if you build
 it yourself.
 
@@ -12,7 +12,7 @@ it yourself.
 5. [First boot and login](#5-first-boot-and-login)
 6. [Log in over SSH](#6-log-in-over-ssh)
 7. [Check the board](#7-check-the-board)
-8. [The scope](#8-the-scope): a signal, a monitor, a browser
+8. [Load an FPGA design](#8-load-an-fpga-design)
 
 [Troubleshooting](#troubleshooting) is at the end.
 
@@ -35,9 +35,9 @@ or change the project, but every step explains itself without it.
 | Area | Why it helps | Where it's used |
 |---|---|---|
 | Bash scripting | read and change the build, flash and test scripts | `bsp/scripts/`, `bsp/rootfs/setup.sh` |
-| C | board tools now, Linux kernel drivers next | `sw/lwpio/`, kernel and U-Boot patches |
+| C | kernel drivers and patches | kernel and U-Boot patches |
 | Make | see what each build step does and what rebuilds | `Makefile` |
-| Computer architecture: memory-mapped registers, buses, interrupts | how Linux talks to the FPGA | `sw/lwpio/`, `hw/base/` |
+| Computer architecture: memory-mapped registers, buses, interrupts | how Linux talks to the FPGA | `hw/base/`, `bsp/dts/` |
 | Embedded Linux: bootloader, kernel configuration, device tree | change kernel options, add hardware, debug boot | `bsp/uboot/`, `bsp/kernel/`, `bsp/dts/` |
 | Linux administration: apt, systemd, networking (IP, DHCP, SSH) | manage the board, add packages and services | `bsp/rootfs/`, using the board |
 | Digital logic | understand the FPGA design | `hw/base/` |
@@ -101,14 +101,6 @@ file system tools that assemble the image. `make deps` installs them all.
 | Ethernet cable and a router or switch | The board gets its address from the network (DHCP), as almost every home or office network provides. |
 | A PC running Linux | See below. |
 
-**For the scope** (step 8)
-
-| Item | Notes |
-|---|---|
-| A monitor or TV with HDMI, and a cable | Any that takes 1280×720, as practically all do. |
-| 10 kΩ potentiometer, 2.2 kΩ resistor, 3 jumper wires | The test signal. Any other source of 0 to 4 V works too. |
-| A multimeter | For the wiring checks before powering on. |
-
 **The PC**
 
 | To | You need |
@@ -119,7 +111,7 @@ file system tools that assemble the image. `make deps` installs them all.
 
 **Board switches.** Leave them as they are. The DE10-Nano always boots from
 the microSD card. The MSEL switches (SW10) only matter for loading an FPGA
-design: see [step 8](#8-the-scope).
+design: see [step 8](#8-load-an-fpga-design).
 
 ## 2. Get the image
 
@@ -391,55 +383,30 @@ Packages show a warning after you `apt upgrade` or install anything;
 that's expected. Before your first `apt install`, run `sudo apt update`:
 the image ships without package lists.
 
-## 8. The scope
+## 8. Load an FPGA design
 
-The image boots straight into the scope: the FPGA design `hw/adc` loads
-at start-up (`de10-overlay@adc`), and `de10-scope.service` writes the
-screen's labels and starts the web scope. Two things to plug in:
-
-1. **A signal on `ADC_IN0`**, which reads 0 to 4.096 V. The easiest is
-   a 10 kΩ potentiometer on header J15 "ADC CON": one end to pin 10
-   (GND), the other through a 2.2 kΩ resistor to pin 1 (5 V), the wiper
-   to pin 2 (`ADC_IN0`). The header lies sideways on the board: follow
-   the drawing and the checks in
-   [milestone-b.md](milestone-b.md#on-the-board-wiring-and-tests) before
-   powering on; a short across pins 1 and 10 shorts the 5 V supply.
-   Never put more than 5.3 V or less than 0 V on an ADC pin.
-2. **A monitor** on the HDMI port, before or after power-on. It shows
-   1280×720: the waveform in the top half, its spectrum in the bottom half
-   with the dB scale on the left. The FPGA draws it with no help from
-   Linux.
-
-Turn the pot: the trace moves up and down, and the spike at the left of
-the spectrum (DC) moves with it. Switches SW3 to SW1 set the waveform's
-timebase.
-
-The same signal is in a browser at `http://192.168.1.79:8080/`: the
-waveform, the spectrum, the sample rate, and a tick box for the FPGA's
-low-pass filter (FIR), which also clears the interference peak from the
-monitor's spectrum.
-
-The board test now also checks the FPGA, the ADC and FFT devices, the
-HDMI monitor and the web scope, ending with `24 passed`.
-
-**MSEL switches.** The FPGA only accepts the bitstream format its SW10
-switches select, and the image's bitstreams are plain. SW10 all ON is
-plain, as the board ships. If `systemctl status de10-overlay@adc` shows
-it failed, check with `sudo lwpio msel`: it should say
-`plain (RBF_COMPRESS=0)`.
-
-**The LED-and-switch design instead.** `hw/base`, from v0.1.0, is also in
-the image:
+The image boots with the FPGA empty. `hw/base`, the LED-and-switch
+design, loads from Linux with a device tree overlay, no reboot needed,
+once its bitstream is in `/usr/lib/firmware/` (the image carries it when
+it was built with `hw/base/prebuilt/base.rbf` present; `make deploy`
+copies it to a running board):
 
 ```
-sudo systemctl disable --now de10-scope de10-overlay@adc
 sudo systemctl enable --now de10-overlay@base
 ```
 
+LED0 starts a heartbeat, and the switches and buttons become Linux input
+devices. The board test then also checks the FPGA and its bridges.
+
+**MSEL switches.** The FPGA only accepts the bitstream format its SW10
+switches select, and the bitstreams built here are plain. SW10 all ON is
+plain, as the board ships. If `systemctl status de10-overlay@base` shows
+it failed, `sudo dmesg | tail` says why.
+
 **Building your own FPGA design** needs Quartus Prime Lite (free, about
-12 GB): see [fpga.md](fpga.md). `make fpga FPGA_DESIGN=adc` builds
-`out/fpga/adc.rbf`; copy it to `/usr/lib/firmware/` on the board and
-reboot.
+12 GB): see [fpga.md](fpga.md). `make fpga` builds `out/fpga/base.rbf`,
+and `make deploy BOARD=<board-ip>` installs it on the board for good
+([building.md](building.md)).
 
 ## Troubleshooting
 
@@ -468,15 +435,6 @@ ssh-keygen -R 192.168.1.79
 
 **The board got a different address after reflashing.** Also expected: a
 new image has a new machine ID, so the router sees a new device.
-
-**The monitor stays black, or `de10-overlay@adc` failed.** `sudo dmesg |
-tail` shows why. Usually the bitstream format doesn't match the MSEL
-switches (step 8). If the overlay is fine, `cat
-/sys/bus/i2c/devices/*-0039/connected` says whether the board sees the
-monitor; replug the HDMI cable.
-
-**The web page doesn't load.** `systemctl status de10-scope` and
-`journalctl -u de10-scope` show why.
 
 **The build stops with a message from `check-host`.** It names the
 missing tool or setting; `make deps` installs everything it checks for.

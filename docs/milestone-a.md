@@ -2,8 +2,8 @@
 
 Goal: a Linux system for the DE10-Nano built only from mainline sources,
 reproducible by anyone, that loads an FPGA design at runtime and drives it
-with stock kernel drivers. Everything later in the [roadmap](roadmap.md)
-runs on it.
+with stock kernel drivers. Everything later runs on it: the scope (on
+the `scope` branch) and next, the maze.
 
 Released as **v0.1.0** (2026-12-12): [CHANGELOG](../CHANGELOG.md).
 
@@ -16,7 +16,7 @@ Released as **v0.1.0** (2026-12-12): [CHANGELOG](../CHANGELOG.md).
 | 3 | Kernel | 2026-12-11 | Linux 6.18 LTS with the configfs overlay patch |
 | 4 | Root filesystem and image | 2026-12-11 | Debian 13, `make image`, guarded `flash.sh`; login over UART and SSH |
 | 5 | First boot | 2026-12-12 | root filesystem grows to fill the card, own SSH host keys, forced password change |
-| 6 | FPGA base design | 2026-12-12 | `hw/base`: LEDs, switches, buttons on the lightweight bridge; loaded from Linux by overlay; `lwpio` |
+| 6 | FPGA base design | 2026-12-12 | `hw/base`: LEDs, switches, buttons on the lightweight bridge; loaded from Linux by overlay; `lwpio` (now on the `scope` branch) |
 | 7 | Reproducible releases | 2026-12-12 | commit and Debian snapshot pins, package lockfile, CI build on every push, signed release provenance |
 | 8 | Board self-test | 2026-12-12 | `board-test.sh`: 14 passed, 0 failed on a freshly flashed release image |
 
@@ -35,7 +35,7 @@ SD card ─► Boot ROM ─► SPL ─► U-Boot ─► Linux 6.18 ─► Debian
 |---|---|
 | Boot stages, from the boot ROM to the login prompt, and the SD card layout | [boot-flow.md](boot-flow.md) |
 | Build targets, settings, pinning, the lockfile, releases, the self-test | [building.md](building.md) |
-| Quartus, `hw/base`, overlays, `lwpio` | [fpga.md](fpga.md) |
+| Quartus, `hw/base`, overlays | [fpga.md](fpga.md) |
 | Problems hit on the way and how each was found | [debugging-notes.md](debugging-notes.md) |
 | The concepts, in plain terms | [background.md](background.md) |
 

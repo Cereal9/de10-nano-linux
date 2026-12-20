@@ -12,9 +12,6 @@ systemctl enable systemd-networkd.service systemd-resolved.service \
 	systemd-timesyncd.service ssh.service
 systemctl enable serial-getty@ttyS0.service
 systemctl enable de10-growroot.service
-# The scope (milestone D): load the hw/adc design at boot, then its labels
-# and the web scope.
-systemctl enable de10-overlay@adc.service de10-scope.service
 
 # Remove host keys generated when openssh-server was installed. Each board
 # makes its own at first boot: Debian's sshd-keygen.service runs

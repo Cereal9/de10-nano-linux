@@ -148,8 +148,8 @@ it, which is why `flash.sh` checks the device and asks you to confirm.
   load and describes the new hardware, so the kernel programs the FPGA and
   then starts the right drivers (LEDs, buttons, GPIO).
 - **`/dev/mem`** lets a root program read and write physical addresses
-  directly. `lwpio` uses it to poke the FPGA's registers without any
-  driver: useful for testing hardware, but not how real software should
+  directly. A test tool can use it to poke the FPGA's registers without
+  any driver: useful for testing hardware, but not how real software should
   work, which is why the overlay and drivers exist.
 
 ## Reproducibility and checking

@@ -19,7 +19,7 @@
 #   UBOOT_SFP USER_NAME PASSWORD_HASH_FILE PASSWORD_EXPIRE BOARD_HOSTNAME
 #   AUTHORIZED_KEYS (may be empty or not exist)  RBF (may be empty)
 #   SSH_KEY_ONLY (empty, 0 or 1)
-#   FPGA_PREBUILT, SW_BIN (space-separated files; may be empty)
+#   FPGA_PREBUILT (space-separated files; may be empty)
 set -euo pipefail
 
 die() { echo "image: $*" >&2; exit 1; }
@@ -28,7 +28,7 @@ log() { echo ">> $*"; }
 : "${ROOTFS_DIR:?}" "${STAGE_DIR:?}" "${OUT_DIR:?}" "${IMAGE:?}" "${MODULES_DIR:?}"
 : "${ZIMAGE:?}" "${DTB:?}" "${OVERLAYS_DIR:?}" "${UBOOT_SFP:?}" "${USER_NAME:?}"
 : "${PASSWORD_HASH_FILE:?}" "${PASSWORD_EXPIRE:?}" "${BOARD_HOSTNAME:?}"
-: "${AUTHORIZED_KEYS=}" "${RBF=}" "${SSH_KEY_ONLY=}" "${FPGA_PREBUILT=}" "${SW_BIN=}"
+: "${AUTHORIZED_KEYS=}" "${RBF=}" "${SSH_KEY_ONLY=}" "${FPGA_PREBUILT=}"
 
 [[ $EUID -eq 0 ]] || die "must run as root"
 [[ $STAGE_DIR == /*/* ]] || die "STAGE_DIR must be an absolute path: $STAGE_DIR"
@@ -95,10 +95,6 @@ for f in $FPGA_PREBUILT; do
 	(cd "$(dirname "$f")" && sha256sum --quiet -c "$(basename "$f").sha256") ||
 		die "$f does not match its .sha256"
 	install -m 0644 "$f" "$STAGE_DIR/usr/lib/firmware/"
-done
-# Board tools: lwpio, seqcheck, scope-stream (static, from make sw).
-for f in $SW_BIN; do
-	install -m 0755 "$f" "$STAGE_DIR/usr/local/bin/"
 done
 
 echo "$BOARD_HOSTNAME" >"$STAGE_DIR/etc/hostname"

@@ -92,15 +92,15 @@ hash goes into the image.
 | `image` | all of the above, then the image | always (about a minute) |
 | `release` | an image safe to publish, in `out/release/` (below) | always |
 | `fpga` | `out/fpga/<design>.rbf`, see [fpga.md](fpga.md) | `hw/<design>/` changes |
-| `sw` | `out/sw/<tool>` | `sw/<tool>/` changes |
+| `deploy` | installs the build on a running board for good (below) | always |
+| `bdt` | checks, build, deploy and board test in one go, into one log (below) | always |
 | `lint` | shellcheck on all scripts | |
 | `clean` | removes `out/` except the download cache; keeps `src/` | |
 | `distclean` | removes `out/` and `src/` | |
 
 Every image also gets each design's committed bitstream,
 `hw/<design>/prebuilt/<design>.rbf` (checked against its `.sha256`), in
-`/usr/lib/firmware/`, and the board tools from `make sw` in
-`/usr/local/bin/`. To refresh a bitstream after changing a design: commit
+`/usr/lib/firmware/`. To refresh a bitstream after changing a design: commit
 the change, `make fpga FPGA_DESIGN=<design>`, then `make prebuilt
 FPGA_DESIGN=<design>` and commit the three files it writes.
 
@@ -139,6 +139,59 @@ The same inputs give an image that behaves the same, but not a
 byte-identical one: file timestamps, filesystem UUIDs and the U-Boot build
 date differ between builds.
 
+## Deploy to a running board
+
+```
+make deploy BOARD=<board-ip> [DESIGN=base]
+```
+
+Installs the current build on the board so it survives a reboot, and makes
+the board boot `DESIGN` (`BOARD` can go in `local.mk`). It builds the
+kernel and `dtbs`, collects everything in `out/deploy/stage/` laid out
+like the root filesystem, copies that to `~/.deploy/stage/` on the board,
+and runs `de10-deploy install` there as root:
+
+- bitstreams: each design's `out/fpga/<design>.rbf` if it is newer than
+  the prebuilt one, else the prebuilt one; all overlays;
+- kernel modules into `/usr/lib/modules/<release>/updates/` (depmod
+  prefers that directory), where the board's copy differs or is missing;
+- the `de10-*` scripts and units from `bsp/rootfs/overlay/`.
+
+`de10-deploy` stops the design's services and removes the applied design
+before it copies anything, so a bitstream is never loaded under a running
+one; then `depmod`, and it enables and starts `de10-overlay@<design>` and
+the services that require it (and disables the other designs'). It
+installs nothing outside those paths and refuses symlinks.
+`de10-deploy status` shows the result; the log is
+`/var/log/de10-deploy.log`.
+
+One FPGA design at a time: `de10-overlay apply` refuses a design while
+another one is applied. Applying one design over another used to hang the
+board.
+
+**The password.** The first deploy stops and prints the command to type
+with your password. For later deploys without one, the dev board can get
+the rule in `bsp/dev/de10-deploy.sudoers` (the command is printed too).
+It lets `de10` run exactly `de10-deploy install`, `status` and `reboot`
+as root, which makes anyone who can log in as `de10` root, since
+`install` copies kernel modules from a directory `de10` writes. It is
+never part of an image.
+
+## Build, deploy, test: `make bdt`
+
+```
+make bdt BOARD=<board-ip> [DESIGN=base] [FPGA=1] [REBOOT=1]
+```
+
+Runs, stopping at the first failure: `make lint`; `make kernel dtbs` (and
+`make fpga` for the design with `FPGA=1`, which fails if timing isn't
+met); `make deploy` (and a reboot with `REBOOT=1`, waiting for the board
+to finish booting); then `board-test.sh` and the design's own
+`hw/<design>/bdt-test.sh` if it has one. Everything goes to
+`out/bdt/<date>-<time>.log`, with `out/bdt/latest.log` pointing at the
+newest; the last lines are a short summary and `BDT PASS` or `BDT FAIL at
+<stage>`.
+
 ## Board self-test
 
 ```
@@ -149,9 +202,7 @@ Checks a running board over SSH and prints PASS, WARN or FAIL per item:
 kernel version against `versions.conf`, CPU and memory, systemd state,
 first boot (rootfs resized, host keys, machine-id), clock and NTP, network
 and DNS, apt sources, the installed packages against `packages.lock`, and
-the FPGA (state, bridges, `hw/base` LEDs if the overlay is applied), and
-with `hw/adc` the ADC, the FFT device, the HDMI monitor (VIC 4), the
-`de10-scope` service and the web scope on port 8080. It's
+the FPGA (state, bridges, `hw/base` LEDs if the overlay is applied). It's
 read-only and uses no sudo; with password login it asks for the password
 once. Exit status is non-zero if anything failed.
 
@@ -300,7 +351,7 @@ ended every message with a STOP, so a register read (write the register
 number, then read) became two transactions. The ADV7513 HDMI transmitter
 resets its register pointer on STOP, so every read returned register 0.
 With the patch, a write followed by another message ends with a repeated
-START instead ([milestone-f.md](milestone-f.md#f2-results)).
+START instead. The scope's HDMI output needed it; the maze's will too.
 
 ## Why mainline and not linux-socfpga
 

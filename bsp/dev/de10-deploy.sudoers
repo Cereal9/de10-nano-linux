@@ -1,0 +1,12 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# /etc/sudoers.d/de10-deploy on the DEV board only (never in an image).
+# Lets `make deploy` run without the password. Exactly these three command
+# lines are allowed, nothing else.
+#
+# What it gives away: `de10-deploy install` copies kernel modules and
+# programs from a directory de10 can write into root-owned places, so
+# whoever can log in as de10 can become root without the password.
+#
+# Installed once, by hand, with your password (make deploy prints the
+# command): checked with `visudo -cf` first, then mode 0440, owner root.
+de10 ALL=(root) NOPASSWD: /usr/local/sbin/de10-deploy install, /usr/local/sbin/de10-deploy reboot, /usr/local/sbin/de10-deploy status

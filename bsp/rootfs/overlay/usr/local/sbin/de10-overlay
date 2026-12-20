@@ -23,6 +23,16 @@ apply)
 	name=${2:?usage: de10-overlay apply <name>}
 	[ -f "$fw/overlays/$name.dtbo" ] || die "no $fw/overlays/$name.dtbo"
 	[ ! -d "$cfs/$name" ] || die "$name is already applied"
+	# One FPGA design at a time: a design is an overlay with a bitstream of
+	# the same name. Applying one over another hung the board (the new
+	# bitstream reprograms the FPGA under the old design's drivers).
+	if [ -f "$fw/$name.rbf" ]; then
+		for d in "$cfs"/*/; do
+			[ -d "$d" ] || continue
+			other=$(basename "$d")
+			[ -f "$fw/$other.rbf" ] && die "design $other is applied: remove it first (systemctl stop de10-overlay@$other)"
+		done
+	fi
 	mkdir "$cfs/$name"
 	# Relative to /lib/firmware, like any firmware request.
 	if ! echo "overlays/$name.dtbo" >"$cfs/$name/path" ||
@@ -34,7 +44,9 @@ apply)
 	;;
 remove)
 	name=${2:?usage: de10-overlay remove <name>}
-	[ -d "$cfs/$name" ] || die "$name is not applied"
+	# Not applied is fine: the unit's stop must not fail when the overlay
+	# was already removed by hand.
+	[ -d "$cfs/$name" ] || { echo "de10-overlay: $name is not applied"; exit 0; }
 	rmdir "$cfs/$name"
 	echo "de10-overlay: $name removed"
 	;;

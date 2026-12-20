@@ -2,6 +2,8 @@
 
 Problems found while bringing this image up on real hardware, and how each
 was tracked down. Each one is fixed in the repo; the notes say where.
+Notes about the scope (the ADC, `hw/adc`, `lwpio`) name files that are
+now on the `scope` branch.
 
 ## 1. SPL loads itself instead of U-Boot
 
