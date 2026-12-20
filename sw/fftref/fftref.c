@@ -17,6 +17,14 @@
 //                       (what `lwpio fft` must read on the board)
 //   fftref bench [N]    time N frames (default 10000) of the float FFT and
 //                       of the fixed-point model
+//   fftref stream [SECONDS]
+//                       on the board (milestone E4): read spectrum frames
+//                       from the FPGA through the IIO device "ltc2308-fft"
+//                       for SECONDS (default 10; 0: until Ctrl-C). Checks
+//                       every frame is whole and numbered FRAME_DIV after
+//                       the last; with PATTERN on (and the FIR off), that
+//                       every word equals this model's. Prints a line a
+//                       second; exits 1 if anything was wrong
 //
 // Three FFTs, one size (1024 points, real samples in, bins 0 to 511 out):
 //
@@ -54,12 +62,16 @@
 //                            bins, mod 2^32, 8 hex digits
 
 #include <errno.h>
+#include <fcntl.h>
+#include <glob.h>
 #include <math.h>
+#include <signal.h>
 #include <stdint.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <time.h>
+#include <unistd.h>
 
 #define N       1024		// FFT points
 #define LOG2N   10		// stages
@@ -682,10 +694,209 @@ static int bench(int frames)
 	return 0;
 }
 
+// ---- stream: frames from the FPGA (milestone E4) ---------------------------
+
+static char iio_dir[256];	// /sys/bus/iio/devices/iio:deviceN
+static volatile sig_atomic_t stop;
+
+static void on_signal(int sig)
+{
+	(void)sig;
+	stop = 1;
+}
+
+// Find the IIO device named `name`; fills iio_dir. 0 if found.
+static int iio_find(const char *name)
+{
+	glob_t g;
+	int found = -1;
+
+	if (glob("/sys/bus/iio/devices/iio:device*", 0, NULL, &g))
+		return -1;
+	for (size_t i = 0; i < g.gl_pathc && found; i++) {
+		char path[300], buf[64] = "";
+		FILE *f;
+
+		snprintf(path, sizeof(path), "%s/name", g.gl_pathv[i]);
+		f = fopen(path, "r");
+		if (!f)
+			continue;
+		if (fgets(buf, sizeof(buf), f)) {
+			buf[strcspn(buf, "\n")] = '\0';
+			if (strcmp(buf, name) != 0) {
+				fclose(f);
+				continue;
+			}
+			snprintf(iio_dir, sizeof(iio_dir), "%s", g.gl_pathv[i]);
+			found = 0;
+		}
+		fclose(f);
+	}
+	globfree(&g);
+	return found;
+}
+
+static int sysfs_write(const char *attr, const char *val)
+{
+	char path[320];
+	FILE *f;
+	int ret;
+
+	snprintf(path, sizeof(path), "%s/%s", iio_dir, attr);
+	f = fopen(path, "w");
+	if (!f) {
+		fprintf(stderr, "fftref: %s: %s\n", path, strerror(errno));
+		return -1;
+	}
+	ret = fputs(val, f) < 0;
+	ret |= fclose(f) != 0;
+	if (ret)
+		fprintf(stderr, "fftref: writing %s to %s: %s\n", val, path, strerror(errno));
+	return ret ? -1 : 0;
+}
+
+static int sysfs_read(const char *attr, char *buf, size_t len)
+{
+	char path[320];
+	FILE *f;
+
+	snprintf(path, sizeof(path), "%s/%s", iio_dir, attr);
+	f = fopen(path, "r");
+	if (!f || !fgets(buf, (int)len, f)) {
+		fprintf(stderr, "fftref: %s: %s\n", path, strerror(errno));
+		if (f)
+			fclose(f);
+		return -1;
+	}
+	fclose(f);
+	buf[strcspn(buf, "\n")] = '\0';
+	return 0;
+}
+
+static int stream(int seconds)
+{
+	static int32_t model[2][4][2][HALF];	// [window][ramp][re/im][bin]
+	static uint32_t frame[N];
+	char buf[64], dev[300];
+	int hann, pat, fir_on, div, fd, ret = 0;
+	long frames = 0, gaps = 0, torn = 0, wrong = 0, last_tag = -1;
+	long sec_frames = 0;
+	size_t fill = 0;
+	double t0, tsec;
+
+	if (iio_find("ltc2308-fft")) {
+		fprintf(stderr, "fftref: no IIO device ltc2308-fft (overlay applied? FPGA with the FFT DMA?)\n");
+		return 1;
+	}
+	if (sysfs_read("window", buf, sizeof(buf)))
+		return 1;
+	hann = strcmp(buf, "hann") == 0;
+	if (sysfs_read("pattern", buf, sizeof(buf)))
+		return 1;
+	pat = atoi(buf);
+	if (sysfs_read("fir", buf, sizeof(buf)))
+		return 1;
+	fir_on = atoi(buf);
+	if (sysfs_read("frame_div", buf, sizeof(buf)))
+		return 1;
+	div = atoi(buf);
+	for (int w = 0; w < 2; w++) {
+		for (int r = 0; r < 4; r++) {
+			uint16_t x[N];
+
+			make_vector(V_RAMP0 + r, x);
+			fft_fixed(x, w, NULL, model[w][r]);
+		}
+	}
+
+	sysfs_write("buffer/enable", "0");	// a run left over: stop it
+	if (sysfs_write("scan_elements/in_voltage0_en", "1") ||
+	    sysfs_write("buffer/length", "65536") ||
+	    sysfs_write("buffer/enable", "1"))
+		return 1;
+	snprintf(dev, sizeof(dev), "/dev/%s", strrchr(iio_dir, '/') + 1);
+	fd = open(dev, O_RDONLY);
+	if (fd < 0) {
+		fprintf(stderr, "fftref: %s: %s\n", dev, strerror(errno));
+		sysfs_write("buffer/enable", "0");
+		return 1;
+	}
+	signal(SIGINT, on_signal);
+	signal(SIGTERM, on_signal);
+	printf("%s: window %s, PATTERN %s, FIR %s, FRAME_DIV %d%s\n", dev, hann ? "hann" : "rect",
+	       pat ? "on" : "off", fir_on ? "on" : "off", div,
+	       pat && !fir_on ? ": checking every word against the model" : "");
+
+	t0 = tsec = now();
+	while (!stop && (seconds == 0 || now() - t0 < seconds)) {
+		ssize_t n = read(fd, (char *)frame + fill, sizeof(frame) - fill);
+
+		if (n < 0) {
+			if (errno == EINTR)
+				continue;
+			fprintf(stderr, "fftref: read: %s\n", strerror(errno));
+			ret = 1;
+			break;
+		}
+		fill += (size_t)n;
+		if (fill < sizeof(frame))
+			continue;
+		fill = 0;
+
+		// A whole frame: one number in all its words...
+		long tag = frame[0] >> 24;
+		int bad = 0;
+
+		for (int i = 1; i < N; i++)
+			bad |= (long)(frame[i] >> 24) != tag;
+		if (bad) {
+			torn++;
+			continue;
+		}
+		// ...FRAME_DIV after the last one (the first is 0)...
+		if (tag != (last_tag < 0 ? 0 : (last_tag + div) & 0xff))
+			gaps++;
+		last_tag = tag;
+		// ...and, in PATTERN mode, the model's ramp(tag mod 4).
+		if (pat && !fir_on) {
+			const int32_t (*m)[HALF] = model[hann][tag % 4];
+
+			for (int k = 0; k < HALF; k++) {
+				if ((frame[2 * k] & 0xffffff) != ((uint32_t)m[0][k] & 0xffffff) ||
+				    (frame[2 * k + 1] & 0xffffff) != ((uint32_t)m[1][k] & 0xffffff)) {
+					if (wrong < 5)
+						fprintf(stderr, "frame %ld (number %ld) bin %d: (0x%06x, 0x%06x), model (0x%06x, 0x%06x)\n",
+							frames, tag, k, frame[2 * k] & 0xffffff,
+							frame[2 * k + 1] & 0xffffff,
+							(uint32_t)m[0][k] & 0xffffff, (uint32_t)m[1][k] & 0xffffff);
+					wrong++;
+					break;
+				}
+			}
+		}
+		frames++;
+		sec_frames++;
+		if (now() - tsec >= 1.0) {
+			printf("%6.0f s  %5ld frames/s  total %ld, gaps %ld, torn %ld, wrong %ld\n",
+			       now() - t0, sec_frames, frames, gaps, torn, wrong);
+			fflush(stdout);
+			sec_frames = 0;
+			tsec = now();
+		}
+	}
+	close(fd);
+	sysfs_write("buffer/enable", "0");
+	if (sysfs_read("lost", buf, sizeof(buf)) == 0)
+		printf("lost in the FPGA (no room in the ring): %s\n", buf);
+	printf("%ld frames, %ld gaps, %ld torn, %ld wrong: %s\n", frames, gaps, torn, wrong,
+	       !ret && frames && !gaps && !torn && !wrong ? "PASS" : "FAIL");
+	return ret || !frames || gaps || torn || wrong;
+}
+
 static void usage(void)
 {
 	fprintf(stderr, "usage: fftref golden DIR | check | pattern-check | fir-rom | twiddle-rom |"
-		" hann-rom | bench [frames]\n");
+		" hann-rom | bench [frames] | stream [seconds]\n");
 	exit(2);
 }
 
@@ -718,6 +929,8 @@ int main(int argc, char **argv)
 			usage();
 		return bench(n);
 	}
+	if (strcmp(argv[1], "stream") == 0 && argc <= 3)
+		return stream(argc == 3 ? atoi(argv[2]) : 10);
 	usage();
 	return 2;
 }

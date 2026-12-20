@@ -26,6 +26,8 @@ set_global_assignment -name VERILOG_FILE ip/video/rtl/video_timing.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_capture.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_frame_buf.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_render.v
+set_global_assignment -name VERILOG_FILE ip/video/rtl/spec_mag.v
+set_global_assignment -name VERILOG_FILE ip/video/rtl/spec_render.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/font_rom.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/text_buf.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/text_render.v

@@ -5,8 +5,11 @@
 are done ([E1 results](#e1-results)); its board recording and live CPU
 load wait for E4. E2, the FIR block, passes simulation and fits
 ([E2 results](#e2-results)). E3, the FFT block, runs on the board and
-matches the model ([E3 results](#e3-results)). Next is E4: spectra to
-Linux by DMA.
+matches the model ([E3 results](#e3-results)). E4, spectra to Linux by
+DMA next to the raw samples, passes 10 minutes on the board with nothing
+lost and every frame equal to the model, and the web page shows the
+spectrum ([E4 results](#e4-results)). E5, the benchmark, comes after F4
+(order decided 2026-12-20).
 
 Goal: the FPGA turns the live ADC stream into a spectrum, 1024 points at
 a time, and sends it to Linux next to the raw samples (and, in F4, to the
@@ -55,7 +58,7 @@ they are.
 | E1 | Software reference | 2026-12-19, in part | Fixed model within 48 counts of the DFT (of 2²¹); float FFT 294 µs a frame on the board with NEON; golden files from `make sim`. Recording and live load: with E4 ([E1 results](#e1-results)) |
 | E2 | FIR filter block | 2026-12-19 | `tb_fir_lowpass` bit for bit against the model, 16 of 16 mutations caught; alone in Quartus: 1 DSP, 271 ALMs, 10.7 ns slack at 50 MHz ([E2 results](#e2-results)) |
 | E3 | FFT block | 2026-12-19 | On the board: 16 PATTERN frames, both windows, CHECK equal to `fftref`'s; CYCLES 6,725 (134.5 µs a frame); 37 of 37 mutations caught; timing met ([E3 results](#e3-results)) |
-| E4 | In the data path | | |
+| E4 | In the data path | 2026-12-20 | 10 minutes with both rings at the top rate: 218,630 spectra, all equal to the model, and 227.6 M samples, 0 lost on either; the page shows the spectrum, the pot moves the DC bin, the FIR removes a 31 kHz peak; 29 of 29 mutations caught ([E4 results](#e4-results)) |
 | E5 | Benchmark | | |
 
 ## Facts this plan relies on
@@ -79,7 +82,7 @@ Checked on 2026-12-19 against the local Quartus install
 | ADC: LTC2308, 12 bits, input 0 to 4.096 V; `sample` is 0 to 4095 at 1 mV a count | Manual ("12-Bit Resolution, 500Ksps … Input Range: 0V ~ 4.096V"); driver `in_voltage_scale` = 1 |
 | `sample` (12 bits) and a one-clock `valid` leave `ltc2308_ctrl` on the 50 MHz clock; `adc_stream`, `bar_graph` and `scope_capture` all tap them there | `hw/adc/de10_nano_adc.v` |
 | Lightweight bridge map: PIOs at 0x00–0x30, `adc_regs` 0x40, `adc_stream` 0x80, `hdmi_i2c` 0xC0. FPGA interrupts `f2h_irq0[0..3]` used; `f2h_irq0[n]` is GIC SPI 40 + n | `hw/adc/soc_system.tcl`; `docs/milestone-c.md` (facts) |
-| `dma_writer` takes words from a `sync_fifo` and writes them to a ring in DDR, one word per two clocks (25 M words/s), with the three safety rules of C (wrap in hardware, never overwrite unread data, interrupt only after the write responses) | `hw/ip/ltc2308/rtl/dma_writer.v`, header |
+| `dma_writer` takes words from a `sync_fifo` and writes them to a ring in DDR, one word per two clocks (25 M words/s), with the three safety rules of C (wrap in hardware, never overwrite unread data, interrupt only after the write responses) | `hw/ip/common/rtl/dma_writer.v`, header |
 | Pushing words into the IIO buffer costs about 405 ns a word in the driver (C7). 373 k words/s is about 15 % of the board's CPU | `docs/milestone-c.md`, C7 results |
 | The pinned kernel (6.18.67) supports more than one IIO buffer per device (`iio_device_attach_buffer`, `IIO_BUFFER_GET_FD_IOCTL`) | `src/linux/include/linux/iio/buffer.h`, `include/uapi/linux/iio/buffer.h` |
 | CPU: dual-core Cortex-A9 at 800 MHz | Manual ("800MHz Dual-core ARM Cortex-A9 processor") |
@@ -506,7 +509,7 @@ word; E4's DMA brings every bin to Linux, and `fftref` checks them all.
 ### E4. In the data path
 
 - `fft_stream`: adds `FRAME_DIV`, the output FIFO and a `dma_writer`
-  (reused from `hw/ip/ltc2308/rtl/`), with C's register layout for the
+  (reused from milestone C), with C's register layout for the
   ring (`DMA_BASE`, `SIZE`, `BLOCK`, `WPTR`, `RPTR`, `STATUS` with OVF,
   ERR, IDLE) and the same rules: a frame that doesn't fit is dropped
   whole and counted, never half written.
@@ -526,6 +529,79 @@ word; E4's DMA brings every bin to Linux, and `fftref` checks them all.
 `seqcheck` still shows 0 lost samples on ring 1 while ring 2 runs; the
 page shows the spectrum, the pot moves the DC bin, and turning the FIR
 on visibly lowers the noise above its cutoff.
+
+#### E4 as built
+
+Where the build differs from the plan above, and why:
+
+- **The DMA is in `fft_regs`, not `fft_stream`.** `fft_regs` is the
+  Platform Designer component, so it is the one that can have a bus
+  master and an interrupt, as `adc_stream` has in C. The bins go out of
+  `fft_stream` in the top level and back into `fft_regs` through its
+  conduit. Inside: a new block, `fft_framer`, then C's `dma_writer`
+  (moved to `hw/ip/common/rtl/`, since two IPs use it now).
+- **Whole frames by one rule.** `fft_framer`'s FIFO holds exactly one
+  frame (512 entries of {number, re, im}, 3 M10K blocks). A frame is
+  taken only if that FIFO is empty when its bin 0 arrives; otherwise all
+  of it is skipped and LOST counts it. The FIFO only empties as fast as
+  the ring has room, so "FIFO not empty" means "the ring is full".
+- **Frame number.** Bits 31:24 of each word are `fft_core`'s FRAMES at
+  the frame's bin 0. The driver starts the FFT and the DMA with one CTRL
+  write after a CTRL = 0, so the first frame in the ring is number 0
+  and PATTERN frame n is `fftref`'s ramp(n mod 4).
+- **The DMA needs the FFT.** A CTRL write with EN = 0 clears DMA too, so
+  the FFT can't be reset under a running DMA (which would leave a frame
+  half in the FIFO).
+- **Registers** (`fft_regs` 1.1, ID `0x46460101`): the E3 six, then
+  STATUS (BLK, OVF, ERR, IDLE) at 0x18, FRAME_DIV at 0x1C (reset 12:
+  about 30 frames a second at the top rate), DMA_BASE, SIZE, BLOCK,
+  WPTR, RPTR at 0x20 to 0x30 as in `adc_stream`, SENT and LOST at 0x34
+  and 0x38. The map is at the top of `hw/ip/fft/rtl/fft_regs.v`.
+- **Driver**: `ltc2308-fft` comes from the same `ltc2308_ctrl.ko`, from
+  the node's third `reg` and `interrupts` entries. Its ring is 64 KiB
+  (16 frames) between two guard blocks, one block (4 KiB) a frame. The
+  handler pushes only whole frames whose 1024 words carry one number,
+  and counts gaps in the numbers. Sysfs: `window` (hann, rect), `fir`,
+  `pattern`, `frame_div` (only while the buffer is off), and read-only
+  `frames`, `cycles`, `lost`. With the buffer off the FFT keeps running
+  without the DMA, as in E3.
+- **`fftref stream [SECONDS]`** rather than `fftref check` (that name was
+  taken by E1's model check): reads the frames from `/dev/iio:deviceN`,
+  checks each is whole and numbered FRAME_DIV after the last, and in
+  PATTERN mode compares every word with the model.
+- **`scope-stream`** finds `ltc2308-fft` next to `ltc2308`, sets
+  FRAME_DIV to about one spectrum per screen frame at the current
+  sample rate, and sends the newest whole frame after each screen frame
+  as a second WebSocket message (`SPC1`, the raw bins). The page turns
+  them into dB of full scale (a full-scale sine at 0 dB, corrected for
+  the window's gain) and draws them under the waveform, 0 to fs/2, with
+  the window and FIR as controls and the highest peak above DC shown.
+
+#### E4 results
+
+Board test on 2026-12-19 (`e4-test.sh`, the overlay applied after
+removing `base`):
+
+| What | Result |
+|---|---|
+| Simulation | `make sim`: 39 passed. `tb_fft_framer` (the framer alone) and `tb_fft_dma` (the whole path against a memory model; every PATTERN frame in the ring equal to `fftref`'s) |
+| Mutations | **29 of 29 caught**: 14 in `fft_framer`, 15 in `fft_regs`. A first run missed one (FRAME_DIV's count pausing while `en` is 0); `tb_fft_framer` got a case for it |
+| `hw/adc` build | Timing met: 50 MHz setup slack 1.014 ns (as before). 3,449 ALMs (8 %, +446), 6 DSP blocks, 38 RAM blocks (+3) |
+| Probe | `FFT v1.1, ring 64 KiB, IRQ 52` beside the ADC device; `ltc2308-fft` is `iio:device2` |
+| PATTERN, Hann, 373 kHz, FRAME_DIV 1, 30 s | 10,931 frames at 365 a second, every word equal to `fftref`'s; 0 gaps, 0 torn, LOST 0 |
+| PATTERN, rectangular, 15 s | 5,465 frames, all equal to the model |
+| FRAME_DIV 12, 10 s | 305 frames (about 30 a second), numbered 12 apart, all right |
+| Both rings at the top rate, 30 s | `seqcheck -p`: 11.9 M samples, 0 lost, 0 wrong; FFT: 10,931 frames, all right. CPU 28.9 % busy |
+| Live ADC, 5 s | 152 frames, whole and in order |
+| Every stop | guard words changed: 0 (neither DMA wrote outside its ring) |
+| The page (`scope-stream -r 100000`) | The spectrum under the waveform, 30 a second, 0 gaps; `scope-stream` 6 % of a core. **The pot moves the DC bin**: about 0 dB at 3.75 V, −36 dB at 2.04 V (mid-scale, the FFT's zero). **The FIR removes what is above its cutoff**: an interference peak at 30.8 kHz, −62 dB, gone with the FIR on (cutoff 10 kHz at 100 kHz); the highest peak left 5.7 kHz, −75 dB. The noise floor (about −100 dB, the ADC's own) stays |
+
+| 10 minutes, both rings at the top rate (`e4-test.sh long`) | FFT: 218,630 frames at 365 a second, every one equal to the model; 0 gaps, 0 torn, LOST 0. `seqcheck -p`: 227.6 M samples, 0 lost, 0 wrong, CPU 29.7 % busy. Guard words changed: 0 on both rings |
+
+What the board found: the test script applied `adc` while `base` (applied
+at boot) still held the FPGA region; the kernel refused it ("I/O error")
+and the board hung in the next step. The script now removes `base` first
+and stops if the overlay doesn't apply.
 
 ### E5. Benchmark
 

@@ -29,14 +29,17 @@
 #                         characters drawn over the scope screen (F5)
 #   0xFF200140  fft_regs  FFT registers (64 bytes), hw/ip/fft/rtl/fft_regs.v:
 #                         on/off, window, PATTERN, FIR; frames, compute
-#                         time and a check sum (milestone E3)
+#                         time and a check sum (milestone E3); the
+#                         spectrum DMA's ring and FRAME_DIV (E4). Its
+#                         interrupt is f2h_irq0[4], GIC SPI 44
 #
 # adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
 # aligned to its span (64 bytes).
 #
-# And the FPGA-to-HPS bridge (milestone C step C3), 64 bits wide, with one
-# master on it: adc_stream.m0, the DMA, which writes sample words into a
-# ring buffer in DDR. It sees the whole 4 GiB L3 address space from 0, so
+# And the FPGA-to-HPS bridge (milestone C step C3), 64 bits wide, with two
+# masters on it: adc_stream.m0, the DMA that writes sample words into a
+# ring buffer in DDR, and fft_regs.m0 (E4), which writes spectrum frames
+# into a second ring. Platform Designer arbitrates between them. It sees the whole 4 GiB L3 address space from 0, so
 # the address it puts out is the physical address the kernel's DMA API
 # gives the driver (docs/milestone-c.md, "Facts this plan relies on").
 # Platform Designer adds the width adapter (32 to 64 bits) and the
@@ -66,8 +69,8 @@ add_instance hps_0 altera_hps
 
 # Bridges: lightweight HPS-to-FPGA, and FPGA-to-HPS at 64 bits (F2S_Width 2:
 # 0 unused, 1 32-bit, 2 64-bit, 3 128-bit) for the DMA. No HPS-to-FPGA
-# bridge, no FPGA-to-SDRAM ports. FPGA-to-HPS interrupts on, for adc_regs
-# and adc_stream.
+# bridge, no FPGA-to-SDRAM ports. FPGA-to-HPS interrupts on, for adc_regs,
+# adc_stream, the HDMI blocks and fft_regs.
 set_instance_parameter_value hps_0 LWH2F_Enable true
 set_instance_parameter_value hps_0 S2F_Width 0
 set_instance_parameter_value hps_0 F2S_Width 2
@@ -146,7 +149,7 @@ add_instance hdmi_text text_regs
 set_instance_parameter_value hdmi_text COLS 80
 set_instance_parameter_value hdmi_text ROWS 30
 
-# --- FFT registers (custom component: fft_regs_hw.tcl, milestone E3) -----------
+# --- FFT registers and DMA (custom component: fft_regs_hw.tcl, E3, E4) ---------
 # The FFT itself (fft_stream) is in the top level, beside the samples.
 add_instance fft_regs fft_regs
 
@@ -186,6 +189,9 @@ map fft_regs.s0 0x0140
 # --- DMA: adc_stream.m0 -> FPGA-to-HPS bridge, whole address space ----------------
 add_connection adc_stream.m0 hps_0.f2h_axi_slave
 set_connection_parameter_value adc_stream.m0/hps_0.f2h_axi_slave baseAddress 0x0000
+# fft_regs.m0 -> the same bridge (E4)
+add_connection fft_regs.m0 hps_0.f2h_axi_slave
+set_connection_parameter_value fft_regs.m0/hps_0.f2h_axi_slave baseAddress 0x0000
 
 # --- Interrupts: adc_regs -> f2h_irq0[0], adc_stream -> f2h_irq0[1] -----------------
 add_connection hps_0.f2h_irq0 adc_regs.irq
@@ -197,6 +203,9 @@ add_connection hps_0.f2h_irq0 hdmi_i2c.interrupt_sender
 set_connection_parameter_value hps_0.f2h_irq0/hdmi_i2c.interrupt_sender irqNumber 2
 add_connection hps_0.f2h_irq0 hdmi_int_pio.irq
 set_connection_parameter_value hps_0.f2h_irq0/hdmi_int_pio.irq irqNumber 3
+# FFT DMA (milestone E4): fft_regs -> f2h_irq0[4], GIC SPI 44
+add_connection hps_0.f2h_irq0 fft_regs.irq
+set_connection_parameter_value hps_0.f2h_irq0/fft_regs.irq irqNumber 4
 
 # --- Exported conduits -----------------------------------------------------------
 set_interface_property clk EXPORT_OF clk_0.clk_in

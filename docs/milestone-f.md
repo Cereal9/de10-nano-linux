@@ -3,9 +3,10 @@
 **Status: in progress.** Done on the board: F2, first light
 ([F2 results](#f2-results)); F3, the live waveform over a grid
 ([F3 results](#f3-results)); F5, text over the screen
-([F5 results](#f5-results)). F1 is in simulation and the build
-([F1 results](#f1-results)). F4 (the spectrum) waits for E; F6 (higher
-resolution) needs the monitor's native resolution.
+([F5 results](#f5-results)); F4, the spectrum under the waveform, straight
+from the FPGA's FFT ([F4 results](#f4-results)). F1 is in simulation and
+the build ([F1 results](#f1-results)). F6 (higher resolution) needs the
+monitor's native resolution.
 
 Goal: a monitor plugged into the board's HDMI port shows the scope
 screen, drawn by the FPGA: first colour bars, then a grid and the live
@@ -52,7 +53,7 @@ shows anything:
 | F1 | Video timing and colour bars | 2026-12-19 | `make sim` 21 passed, 13 of 13 mutations caught, timing met with the HDMI bus constrained ([F1 results](#f1-results)) |
 | F2 | I2C controller and `adv7513-scope` driver | 2026-12-19 | Colour bars on the monitor in the right order; replugging brings them back with no command; sysfs `connected 1`, `vic 1`. Needed a fix to mainline `i2c-altera` ([F2 results](#f2-results)) |
 | F3 | Grid and waveform | 2026-12-19 | The trace follows the pot on the monitor over the grid; `make sim` 25 passed, 18 of 18 mutations caught; timing met ([F3 results](#f3-results)) |
-| F4 | Spectrum view (needs E) | | |
+| F4 | Spectrum view | 2026-12-20 | Waveform and spectrum split on the monitor, drawn with no Linux in the path; the pot moves the DC bin, the FIR removes the interference peak; `make sim` 42 passed, 30 of 30 mutations caught; timing met; E4's and C's stream checks still pass ([F4 results](#f4-results)) |
 | F5 | Text layer | 2026-12-19 | Text from Linux (`lwpio text`) over the live trace on the monitor, all 8 colours; `make sim` 30 passed, 20 of 20 mutations caught; timing met ([F5 results](#f5-results)) |
 | F6 | Higher resolution | | |
 
@@ -438,10 +439,66 @@ What the tests found:
   17 s, and the build report confirms Quartus still makes it a ROM in
   block RAM.
 
-### F4 and F6
+### F4. Spectrum view
 
-As in [roadmap.md](roadmap.md#f-hdmi-display): the spectrum view (after
-E) and a higher resolution (the monitor's native one, still to find).
+The monitor shows the waveform in the top half and its spectrum in the
+bottom half, like the web page (layout decided 2026-12-20). The spectrum
+comes straight from `fft_stream`'s bins inside the FPGA: no Linux, no
+DMA, no ring. Linux still picks the window and the FIR (`fft_regs` CTRL,
+the IIO device's `window` and `fir`), and the screen shows whatever the
+FFT computes.
+
+```
+50 MHz domain                                          │  pixel clock domain
+                                                       │
+fft_stream ─bin_valid, bin, re, im─> spec_mag ─────────┼─> scope_frame_buf ──> spec_render ─┐
+            (every frame, 365/s      (log2 |X|, 8 bits) │   (CW 9, DW 8:       ^             │ mux by half
+             at 373 kHz)                               │    512 bins)         │ x, y, DE   v
+                                                       │                     video_timing  scope_render ─> text_render ─> HDMI
+                                                       │                                  (V_ACTIVE 240)
+```
+
+The blocks, each with a self-checking testbench in `hw/ip/video/tb/`:
+
+| Block | Clock | What it does |
+|---|---|---|
+| `spec_mag.v` (new) | 50 MHz | For each bin: the magnitude by "alpha max plus beta min", `max(|re|,|im|) + 3/8 min(|re|,|im|)` (−0.24 to +0.57 dB, no multiplier), then its base-2 logarithm as 5.3 fixed point: the leading one's position is the whole part, the three bits after it the fraction (rounded down, at most 1.3 dB). Together within −1.55 and +0.6 dB of the true |X| in dB. Out: bin number, 8-bit level, valid; a frame is written only when the back bank is free (`ready` at bin 0), so a picture never mixes two frames |
+| `scope_frame_buf.v` (F3, reused) | both | A second copy, CW 9 and DW 8: 512 levels a bank, the same tear-free swap in vertical blanking |
+| `spec_render.v` (new) | pixel | The bottom half, rows 240 to 479. The plot is 512 pixels wide, x 64 to 575: one bin a column, none dropped, 8 divisions of 64 pixels (each fs/16). The left 64 pixels hold dB labels from the text layer. Vertically 0 dB at the top to −120 dB at the bottom, 2 rows a dB (12 rows an octave of magnitude); 0 dB is a full-scale sine with the Hann window. The trace is cyan and joined column to column like the waveform, over the same grid style. Three stages, like `scope_render`, so the two meet in step. No DE: the plot is inside the visible area, so outside it is black |
+| `scope_render.v` (F3, unchanged) | pixel | Instantiated with V_ACTIVE 240: the waveform, its grid and its scale fit the top half by parameter |
+
+In the top level a 2-to-1 multiplexer takes `scope_render`'s pixel for
+rows 0–239 and `spec_render`'s for rows 240–479, and that goes into
+`text_render` as its background, as `scope_render`'s did in F5. The text
+layer stays on top of both halves (rows 0–14 and 15–29 of cells).
+
+Simulation draws one frame with a test spectrum (a sine and the noise
+floor) to `out/build/sim/spec_frame.ppm`, to look at before the board.
+
+**Not in F4:** averaging or peak hold, a settable dB range or zoom,
+markers, the rectangular window's reference (its 0 dB sits 6 dB higher;
+the label can say which window). These are G work.
+
+**Done when** the testbenches pass with their mutations caught, timing
+is met, C's and E's board tests still pass, and on the monitor: the
+spectrum under the waveform; the pot moves the DC bin; the FIR (sysfs
+`fir`) removes the 31 kHz interference; and the spectrum keeps drawing
+with `scope-stream` stopped and the FFT's DMA off.
+
+#### F4 results
+
+| What | Result |
+|---|---|
+| Simulation | `make sim`: 42 passed. `tb_spec_mag` (levels exact to the model and within −1.45 to +0.56 dB of the true magnitude; frames whole or skipped), `tb_spec_render` (every pixel of two frames), `tb_spec_frame` (the split screen, picture in `out/build/sim/spec_frame.ppm`: never two spectra mixed) |
+| Mutations | **30 of 30 caught** (17 in `spec_mag`, 13 in `spec_render`). The first run missed 7: four were logic that could not change the picture (a DE check and two range checks inside a plot that lies in the visible area; `>=` and `>` at the 0 dB clip, which give the same row), now removed or left as they are; three were gaps in the tests (reset with bin 0 in the pipeline, bin 0 joined to bin 511, `lower` outside DE), now covered |
+| `hw/adc` build | Timing met: 50 MHz setup slack 1.014 ns, pixel clock 28.6 ns. 3,625 ALMs (9 %, +176), 39 RAM blocks (+1), 6 DSP blocks (none added: no multiplier) |
+| Nothing broke | `e4-test.sh` on the F4 bitstream: every PATTERN spectrum equal to the model at 365 frames/s; both rings at once, `seqcheck` 11.9 M samples, 0 lost; guard words unchanged |
+| The monitor | The waveform in the top half, the spectrum in the bottom half with the dB labels from `lwpio text` in the left margin; drawn with `scope-stream` stopped and the FFT's DMA off (no Linux in the path). **The pot moves the DC bin** with the waveform's level; **the FIR** (sysfs `fir` 1) **removes the interference peak** above its cutoff, and it comes back with `fir` 0 |
+
+### F6
+
+As in [roadmap.md](roadmap.md#f-hdmi-display): a higher resolution (the
+monitor's native one, still to find).
 
 ## Risks
 

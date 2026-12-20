@@ -102,6 +102,41 @@
  * While the buffer runs, in_voltage0_raw returns -EBUSY (standard IIO).
  * Without a second range in the device tree (milestone B's overlay), the
  * driver works as before, with no buffer.
+ *
+ * Spectrum (milestone E4). The node's third register range and interrupt
+ * are fft_regs (hw/ip/fft/rtl/fft_regs.v, version 1.1), the FFT in the
+ * FPGA and its own DMA into a second ring. The driver registers a second
+ * IIO device for it, named "ltc2308-fft":
+ *
+ *   0x04 CTRL      [0] EN, [1] WINDOW (Hann), [2] PATTERN, [3] FIR,
+ *                  [4] IRQ_EN, [5] DMA (0 -> 1: fresh start; needs EN)
+ *   0x18 STATUS    [0] BLK (a block landed, write 1 to clear), [1] OVF (a
+ *                  frame skipped for lack of room), [2] ERR, [3] IDLE
+ *   0x1C FRAME_DIV one frame in N goes to the ring
+ *   0x20..0x30     DMA_BASE, SIZE, BLOCK, WPTR, RPTR as adc_stream's
+ *   0x34 SENT, 0x38 LOST   frames put in the ring, frames skipped
+ *
+ * A frame is 512 bins x (re, im), 1024 words, 4 KiB: one block, one
+ * interrupt. Each word: [31:24] the frame's number mod 256, [23:0] re or im
+ * (signed). The buffer gives userspace these words as they are, frame after
+ * frame (scan element "in_voltage0", 24 bits signed in 32), and sysfs:
+ *
+ *   window      hann | rect          fir         0 | 1 (31-tap low-pass)
+ *   pattern     0 | 1 (test ramp)    frame_div   1..65535
+ *   frames, cycles, lost             read only: frames computed, clocks
+ *                                    the last one took, frames skipped
+ *
+ *   buffer/enable = 1    CTRL = 0, ring, FRAME_DIV, then CTRL = EN | DMA |
+ *                        IRQ_EN | options: the FFT and the DMA start
+ *                        together, so the first frame is number 0
+ *   every frame landed   irq --> threaded handler: clear BLK, read WPTR,
+ *                                push [RPTR, WPTR), write RPTR
+ *   buffer/enable = 0    DMA off (the FFT keeps running), wait for IDLE,
+ *                        push the tail, check the guards
+ *
+ * The handler checks every frame: the same number in all its 1024 words
+ * (else "torn"), and the number FRAME_DIV after the last one (else a gap:
+ * frames skipped, which LOST counts too). It logs the totals at stop.
  */
 
 #include <linux/bits.h>
@@ -122,6 +157,7 @@
 #include <linux/iio/buffer.h>
 #include <linux/iio/iio.h>
 #include <linux/iio/kfifo_buf.h>
+#include <linux/iio/sysfs.h>
 
 #define LTC2308_REG_ID		0x00
 #define LTC2308_REG_CTRL	0x04
@@ -176,6 +212,41 @@
 #define DMA_GUARD_WORD		0xa5c3a5c3	/* never a sample: VALID clear */
 #define DMA_IDLE_TIMEOUT_US	10000
 
+/* fft_regs (milestone E4), the third register range */
+#define FFT_REG_ID		0x00
+#define FFT_REG_CTRL		0x04
+#define FFT_REG_FRAMES		0x08
+#define FFT_REG_CYCLES		0x0c
+#define FFT_REG_STATUS		0x18
+#define FFT_REG_DIV		0x1c
+#define FFT_REG_DMA_BASE	0x20
+#define FFT_REG_DMA_SIZE	0x24
+#define FFT_REG_DMA_BLOCK	0x28
+#define FFT_REG_DMA_WPTR	0x2c
+#define FFT_REG_DMA_RPTR	0x30
+#define FFT_REG_SENT		0x34
+#define FFT_REG_LOST		0x38
+
+#define FFT_ID_PART		0x4646	/* "FF", ID[31:16] */
+#define FFT_ID_DMA		0x0101	/* version 1.1 added the DMA */
+#define FFT_CTRL_EN		BIT(0)
+#define FFT_CTRL_WINDOW		BIT(1)
+#define FFT_CTRL_PATTERN	BIT(2)
+#define FFT_CTRL_FIR		BIT(3)
+#define FFT_CTRL_IRQ_EN		BIT(4)
+#define FFT_CTRL_DMA		BIT(5)
+#define FFT_CTRL_OPTS		(FFT_CTRL_WINDOW | FFT_CTRL_PATTERN | FFT_CTRL_FIR)
+#define FFT_STATUS_BLK		BIT(0)
+#define FFT_STATUS_OVF		BIT(1)
+#define FFT_STATUS_ERR		BIT(2)
+#define FFT_STATUS_IDLE		BIT(3)
+#define FFT_DIV_MASK		GENMASK(15, 0)
+
+#define FFT_FRAME_WORDS		1024	/* 512 bins x (re, im) */
+#define FFT_FRAME_BYTES		(FFT_FRAME_WORDS * 4)
+#define FFT_RING_BYTES		(16 * FFT_FRAME_BYTES)	/* 64 KiB */
+#define FFT_TAG(w)		((w) >> 24)
+
 static bool pattern;
 module_param(pattern, bool, 0644);
 MODULE_PARM_DESC(pattern,
@@ -218,6 +289,29 @@ struct ltc2308 {
 	u32 seq_gaps;		/* jumps in SEQ (lost samples) */
 	u64 seq_lost;		/* samples missing across those jumps */
 	u32 invalid;		/* ring words with VALID clear */
+	bool err_seen;
+};
+
+/* The second IIO device, "ltc2308-fft" (milestone E4). */
+struct ltc2308_fft {
+	struct device *dev;	/* the platform device */
+	void __iomem *regs;	/* fft_regs */
+	int irq;
+	struct mutex lock;	/* CTRL read-modify-write */
+	u32 opts;		/* WINDOW, PATTERN, FIR: kept while stopped too */
+	u32 frame_div;
+
+	void *dma_buf;		/* guard | ring | guard, uncached */
+	dma_addr_t dma_buf_addr;
+	u32 *ring;
+	u32 rptr;
+	u32 frame[FFT_FRAME_WORDS];	/* one frame, copied out of the ring */
+	u32 fw;			/* words of the frame gathered so far */
+	int last_tag;		/* -1: no frame yet */
+	u64 frames;		/* whole frames pushed since the start */
+	u32 gaps;		/* frame numbers that jumped */
+	u32 torn;		/* frames whose words disagree on the number */
+	u32 overflows;		/* times OVF was found set */
 	bool err_seen;
 };
 
@@ -694,6 +788,432 @@ static int ltc2308_stream_probe(struct platform_device *pdev,
 	return 0;
 }
 
+/* ---- Spectrum: the second IIO device, "ltc2308-fft" (milestone E4) ------ */
+
+/* CTRL as it should be: the FFT always on, the DMA only while streaming. */
+static void ltc2308_fft_ctrl(struct ltc2308_fft *f, bool dma_on)
+{
+	u32 ctrl = FFT_CTRL_EN | f->opts;
+
+	if (dma_on)
+		ctrl |= FFT_CTRL_DMA | FFT_CTRL_IRQ_EN;
+	writel(ctrl, f->regs + FFT_REG_CTRL);
+}
+
+/* DMA off (the FFT keeps running) and wait until no write is in flight. */
+static int ltc2308_fft_halt(struct ltc2308_fft *f)
+{
+	u32 status;
+
+	ltc2308_fft_ctrl(f, false);
+	return readl_poll_timeout(f->regs + FFT_REG_STATUS, status,
+				  status & FFT_STATUS_IDLE, 10,
+				  DMA_IDLE_TIMEOUT_US);
+}
+
+/*
+ * A whole frame is in f->frame: check it and push its 1024 words. A torn
+ * frame (words from two frames) can't happen while the FPGA keeps its
+ * rule; it is counted and dropped, not pushed.
+ */
+static void ltc2308_fft_push(struct iio_dev *indio_dev)
+{
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	u32 tag = FFT_TAG(f->frame[0]);
+	unsigned int i;
+
+	for (i = 1; i < FFT_FRAME_WORDS; i++) {
+		if (FFT_TAG(f->frame[i]) != tag) {
+			f->torn++;
+			return;
+		}
+	}
+	if (f->last_tag >= 0 && tag != ((f->last_tag + f->frame_div) & 0xff))
+		f->gaps++;
+	f->last_tag = tag;
+	for (i = 0; i < FFT_FRAME_WORDS; i++)
+		iio_push_to_buffers(indio_dev, &f->frame[i]);
+	f->frames++;
+}
+
+/* Gather [rptr, wptr) into frames, push each whole one, move RPTR. */
+static void ltc2308_fft_take(struct iio_dev *indio_dev, u32 wptr)
+{
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	u32 end, n;
+
+	if (wptr >= FFT_RING_BYTES || (wptr & 3)) {
+		dev_err_ratelimited(f->dev, "FFT DMA_WPTR 0x%x outside the ring\n",
+				    wptr);
+		return;
+	}
+	while (f->rptr != wptr) {
+		end = wptr > f->rptr ? wptr : FFT_RING_BYTES;
+		n = min_t(u32, (end - f->rptr) / 4, FFT_FRAME_WORDS - f->fw);
+		/* Burst loads from the uncached ring into a cached frame. */
+		memcpy(&f->frame[f->fw], &f->ring[f->rptr / 4], n * 4);
+		f->fw += n;
+		f->rptr = (f->rptr + n * 4) % FFT_RING_BYTES;
+		if (f->fw == FFT_FRAME_WORDS) {
+			ltc2308_fft_push(indio_dev);
+			f->fw = 0;
+		}
+	}
+	writel(f->rptr, f->regs + FFT_REG_DMA_RPTR);
+}
+
+static irqreturn_t ltc2308_fft_thread(int irq, void *data)
+{
+	struct iio_dev *indio_dev = data;
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	u32 status;
+
+	status = readl(f->regs + FFT_REG_STATUS);
+	if (!(status & FFT_STATUS_BLK))
+		return IRQ_NONE;
+	/* Clear first: a frame landing from here on raises the line again. */
+	writel(FFT_STATUS_BLK, f->regs + FFT_REG_STATUS);
+	ltc2308_fft_take(indio_dev, readl(f->regs + FFT_REG_DMA_WPTR));
+
+	if (status & FFT_STATUS_OVF) {
+		f->overflows++;
+		writel(FFT_STATUS_OVF, f->regs + FFT_REG_STATUS);
+	}
+	if ((status & FFT_STATUS_ERR) && !f->err_seen) {
+		f->err_seen = true;
+		dev_err(f->dev, "FFT DMA write got an error response\n");
+	}
+	return IRQ_HANDLED;
+}
+
+/* Guard words changed since probe (0: the FPGA stayed inside the ring). */
+static unsigned int ltc2308_fft_guard_check(struct ltc2308_fft *f)
+{
+	u32 *buf = f->dma_buf;
+	u32 *after = buf + (DMA_GUARD_BYTES + FFT_RING_BYTES) / 4;
+	unsigned int i, bad = 0;
+
+	for (i = 0; i < DMA_GUARD_BYTES / 4; i++) {
+		bad += READ_ONCE(buf[i]) != DMA_GUARD_WORD;
+		bad += READ_ONCE(after[i]) != DMA_GUARD_WORD;
+	}
+	return bad;
+}
+
+static int ltc2308_fft_postenable(struct iio_dev *indio_dev)
+{
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	int ret = 0;
+
+	mutex_lock(&f->lock);
+	if (ltc2308_fft_halt(f)) {
+		ret = -EBUSY;
+		goto out;
+	}
+	f->rptr = 0;
+	f->fw = 0;
+	f->last_tag = -1;
+	f->frames = 0;
+	f->gaps = 0;
+	f->torn = 0;
+	f->overflows = 0;
+	f->err_seen = false;
+	/* EN = 0 resets the FFT: the first frame after the start is number 0. */
+	writel(0, f->regs + FFT_REG_CTRL);
+	writel((u32)f->dma_buf_addr + DMA_GUARD_BYTES,
+	       f->regs + FFT_REG_DMA_BASE);
+	writel(FFT_RING_BYTES, f->regs + FFT_REG_DMA_SIZE);
+	writel(FFT_FRAME_BYTES, f->regs + FFT_REG_DMA_BLOCK);
+	writel(f->frame_div, f->regs + FFT_REG_DIV);
+	writel(FFT_STATUS_BLK | FFT_STATUS_OVF, f->regs + FFT_REG_STATUS);
+	ltc2308_fft_ctrl(f, true);	/* the fresh start */
+out:
+	mutex_unlock(&f->lock);
+	return ret;
+}
+
+static int ltc2308_fft_predisable(struct iio_dev *indio_dev)
+{
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	int idle;
+
+	mutex_lock(&f->lock);
+	idle = ltc2308_fft_halt(f);
+	mutex_unlock(&f->lock);
+	synchronize_irq(f->irq);
+	if (idle)
+		dev_err(f->dev, "FFT DMA not idle %u us after stopping\n",
+			DMA_IDLE_TIMEOUT_US);
+	else	/* frames that landed after the last interrupt */
+		ltc2308_fft_take(indio_dev,
+				 readl(f->regs + FFT_REG_DMA_WPTR));
+	dev_info(f->dev,
+		 "FFT stream stopped: %llu frames pushed, %u gaps, %u torn, %u lost (FPGA), %u overflows, guard words changed: %u%s\n",
+		 f->frames, f->gaps, f->torn, readl(f->regs + FFT_REG_LOST),
+		 f->overflows, ltc2308_fft_guard_check(f),
+		 f->err_seen ? ", WRITE ERRORS" : "");
+	return 0;
+}
+
+static const struct iio_buffer_setup_ops ltc2308_fft_buffer_ops = {
+	.postenable = ltc2308_fft_postenable,
+	.predisable = ltc2308_fft_predisable,
+};
+
+/* ---- sysfs: window, fir, pattern, frame_div; frames, cycles, lost ---- */
+
+static ssize_t ltc2308_fft_window_show(struct device *dev,
+				       struct device_attribute *attr, char *buf)
+{
+	struct ltc2308_fft *f = iio_priv(dev_to_iio_dev(dev));
+
+	return sysfs_emit(buf, "%s\n",
+			  f->opts & FFT_CTRL_WINDOW ? "hann" : "rect");
+}
+
+static ssize_t ltc2308_fft_window_store(struct device *dev,
+					struct device_attribute *attr,
+					const char *buf, size_t len)
+{
+	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	bool hann;
+
+	if (sysfs_streq(buf, "hann"))
+		hann = true;
+	else if (sysfs_streq(buf, "rect"))
+		hann = false;
+	else
+		return -EINVAL;
+	mutex_lock(&f->lock);
+	f->opts = hann ? f->opts | FFT_CTRL_WINDOW : f->opts & ~FFT_CTRL_WINDOW;
+	ltc2308_fft_ctrl(f, iio_buffer_enabled(indio_dev));
+	mutex_unlock(&f->lock);
+	return len;
+}
+
+/* fir and pattern: one CTRL bit each, in this_attr->address. */
+static ssize_t ltc2308_fft_bit_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct ltc2308_fft *f = iio_priv(dev_to_iio_dev(dev));
+	u32 bit = to_iio_dev_attr(attr)->address;
+
+	return sysfs_emit(buf, "%d\n", !!(f->opts & bit));
+}
+
+static ssize_t ltc2308_fft_bit_store(struct device *dev,
+				     struct device_attribute *attr,
+				     const char *buf, size_t len)
+{
+	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	u32 bit = to_iio_dev_attr(attr)->address;
+	bool on;
+	int ret;
+
+	ret = kstrtobool(buf, &on);
+	if (ret)
+		return ret;
+	mutex_lock(&f->lock);
+	f->opts = on ? f->opts | bit : f->opts & ~bit;
+	ltc2308_fft_ctrl(f, iio_buffer_enabled(indio_dev));
+	mutex_unlock(&f->lock);
+	return len;
+}
+
+static ssize_t ltc2308_fft_frame_div_show(struct device *dev,
+					  struct device_attribute *attr,
+					  char *buf)
+{
+	struct ltc2308_fft *f = iio_priv(dev_to_iio_dev(dev));
+
+	return sysfs_emit(buf, "%u\n", f->frame_div);
+}
+
+/* Only while stopped: the gap check needs one FRAME_DIV per run. */
+static ssize_t ltc2308_fft_frame_div_store(struct device *dev,
+					   struct device_attribute *attr,
+					   const char *buf, size_t len)
+{
+	struct iio_dev *indio_dev = dev_to_iio_dev(dev);
+	struct ltc2308_fft *f = iio_priv(indio_dev);
+	u32 div;
+	int ret;
+
+	ret = kstrtou32(buf, 0, &div);
+	if (ret)
+		return ret;
+	if (div < 1 || div > FFT_DIV_MASK)
+		return -EINVAL;
+	if (!iio_device_claim_direct(indio_dev))
+		return -EBUSY;
+	f->frame_div = div;
+	iio_device_release_direct(indio_dev);
+	return len;
+}
+
+/* Read-only counters straight from the FPGA, by register offset. */
+static ssize_t ltc2308_fft_reg_show(struct device *dev,
+				    struct device_attribute *attr, char *buf)
+{
+	struct ltc2308_fft *f = iio_priv(dev_to_iio_dev(dev));
+
+	return sysfs_emit(buf, "%u\n",
+			  readl(f->regs + to_iio_dev_attr(attr)->address));
+}
+
+static IIO_DEVICE_ATTR(window, 0644, ltc2308_fft_window_show,
+		       ltc2308_fft_window_store, 0);
+static IIO_DEVICE_ATTR(fir, 0644, ltc2308_fft_bit_show,
+		       ltc2308_fft_bit_store, FFT_CTRL_FIR);
+static IIO_DEVICE_ATTR(pattern, 0644, ltc2308_fft_bit_show,
+		       ltc2308_fft_bit_store, FFT_CTRL_PATTERN);
+static IIO_DEVICE_ATTR(frame_div, 0644, ltc2308_fft_frame_div_show,
+		       ltc2308_fft_frame_div_store, 0);
+static IIO_DEVICE_ATTR(frames, 0444, ltc2308_fft_reg_show, NULL,
+		       FFT_REG_FRAMES);
+static IIO_DEVICE_ATTR(cycles, 0444, ltc2308_fft_reg_show, NULL,
+		       FFT_REG_CYCLES);
+static IIO_DEVICE_ATTR(lost, 0444, ltc2308_fft_reg_show, NULL,
+		       FFT_REG_LOST);
+
+static struct attribute *ltc2308_fft_attrs[] = {
+	&iio_dev_attr_window.dev_attr.attr,
+	&iio_dev_attr_fir.dev_attr.attr,
+	&iio_dev_attr_pattern.dev_attr.attr,
+	&iio_dev_attr_frame_div.dev_attr.attr,
+	&iio_dev_attr_frames.dev_attr.attr,
+	&iio_dev_attr_cycles.dev_attr.attr,
+	&iio_dev_attr_lost.dev_attr.attr,
+	NULL
+};
+
+static const struct attribute_group ltc2308_fft_attr_group = {
+	.attrs = ltc2308_fft_attrs,
+};
+
+static const struct iio_info ltc2308_fft_info = {
+	.attrs = &ltc2308_fft_attr_group,
+};
+
+static const struct iio_chan_spec ltc2308_fft_channels[] = {
+	{
+		.type = IIO_VOLTAGE,
+		.indexed = 1,
+		.channel = 0,
+		/* The whole ring word: re or im in [23:0], the frame number above. */
+		.scan_index = 0,
+		.scan_type = {
+			.sign = 's',
+			.realbits = 24,
+			.storagebits = 32,
+			.shift = 0,
+			.endianness = IIO_CPU,
+		},
+	},
+};
+
+/* Runs before the ring is freed (registered after it was allocated). */
+static void ltc2308_fft_stop(void *data)
+{
+	struct ltc2308_fft *f = data;
+
+	if (ltc2308_fft_halt(f))
+		dev_crit(f->dev, "FFT DMA still busy while freeing its ring\n");
+}
+
+/*
+ * The spectrum device, if the device tree gives fft_regs (entry 2) and the
+ * FPGA has its DMA (version 1.1). Without either, nothing: the ADC device
+ * works as before.
+ */
+static int ltc2308_fft_probe(struct platform_device *pdev)
+{
+	struct device *dev = &pdev->dev;
+	size_t len = FFT_RING_BYTES + 2 * DMA_GUARD_BYTES;
+	struct iio_dev *indio_dev;
+	struct ltc2308_fft *f;
+	struct resource *res;
+	unsigned int i;
+	u32 id, *buf;
+	int irq, ret;
+
+	res = platform_get_resource(pdev, IORESOURCE_MEM, 2);
+	if (!res)
+		return 0;
+	indio_dev = devm_iio_device_alloc(dev, sizeof(*f));
+	if (!indio_dev)
+		return -ENOMEM;
+	f = iio_priv(indio_dev);
+	f->dev = dev;
+	mutex_init(&f->lock);
+	f->regs = devm_ioremap_resource(dev, res);
+	if (IS_ERR(f->regs))
+		return PTR_ERR(f->regs);
+
+	id = readl(f->regs + FFT_REG_ID);
+	if ((id >> 16) != FFT_ID_PART)
+		return dev_err_probe(dev, -ENODEV,
+				     "unexpected FFT ID 0x%08x (wrong FPGA design?)\n", id);
+	if ((id & 0xffff) < FFT_ID_DMA) {
+		dev_info(dev, "FFT v%u.%u has no DMA: no ltc2308-fft device\n",
+			 (id >> 8) & 0xff, id & 0xff);
+		return 0;
+	}
+
+	/* Known state: FFT on with Hann, DMA off and idle, flags clear. */
+	f->opts = FFT_CTRL_WINDOW;
+	f->frame_div = 12;	/* about 30 frames/s at the top sample rate */
+	if (ltc2308_fft_halt(f))
+		return dev_err_probe(dev, -EBUSY, "FFT DMA not idle\n");
+	writel(FFT_STATUS_BLK | FFT_STATUS_OVF, f->regs + FFT_REG_STATUS);
+
+	ret = dma_set_mask_and_coherent(dev, DMA_BIT_MASK(32));
+	if (ret)
+		return ret;
+	f->dma_buf = dmam_alloc_coherent(dev, len, &f->dma_buf_addr,
+					 GFP_KERNEL);
+	if (!f->dma_buf)
+		return dev_err_probe(dev, -ENOMEM, "can't allocate the FFT ring\n");
+	buf = f->dma_buf;
+	for (i = 0; i < len / 4; i++)
+		buf[i] = DMA_GUARD_WORD;
+	f->ring = buf + DMA_GUARD_BYTES / 4;
+	/* After the ring: devm runs this first, before freeing it. */
+	ret = devm_add_action_or_reset(dev, ltc2308_fft_stop, f);
+	if (ret)
+		return ret;
+
+	irq = platform_get_irq(pdev, 2);
+	if (irq < 0)
+		return irq;
+	f->irq = irq;
+	ret = devm_request_threaded_irq(dev, irq, NULL, ltc2308_fft_thread,
+					IRQF_ONESHOT, "ltc2308-fft", indio_dev);
+	if (ret)
+		return dev_err_probe(dev, ret, "can't request FFT IRQ %d\n", irq);
+
+	indio_dev->name = "ltc2308-fft";
+	indio_dev->info = &ltc2308_fft_info;
+	indio_dev->modes = INDIO_DIRECT_MODE;
+	indio_dev->channels = ltc2308_fft_channels;
+	indio_dev->num_channels = ARRAY_SIZE(ltc2308_fft_channels);
+	ret = devm_iio_kfifo_buffer_setup(dev, indio_dev,
+					  &ltc2308_fft_buffer_ops);
+	if (ret)
+		return ret;
+	indio_dev->available_scan_masks = ltc2308_scan_masks;
+	ret = devm_iio_device_register(dev, indio_dev);
+	if (ret)
+		return ret;
+
+	dev_info(dev, "FFT v%u.%u, ring %u KiB at %pad, IRQ %d\n",
+		 (id >> 8) & 0xff, id & 0xff, FFT_RING_BYTES / SZ_1K,
+		 &f->dma_buf_addr, irq);
+	return 0;
+}
+
 /* On unbind or overlay removal: leave the IRQ disarmed. */
 static void ltc2308_disarm(void *data)
 {
@@ -754,6 +1274,11 @@ static int ltc2308_probe(struct platform_device *pdev)
 		return ret;
 
 	ret = devm_iio_device_register(dev, indio_dev);
+	if (ret)
+		return ret;
+
+	/* The spectrum device (E4), if the device tree and the FPGA have it. */
+	ret = ltc2308_fft_probe(pdev);
 	if (ret)
 		return ret;
 

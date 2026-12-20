@@ -1,8 +1,10 @@
 <!DOCTYPE html>
 <!-- SPDX-License-Identifier: GPL-2.0-only -->
-<!-- The live scope page (milestone C step C6). Built into scope-stream, which
-     serves it and sends one WebSocket frame per screen update; the frame
-     format is described at the top of scope-stream.c. -->
+<!-- The live scope page (milestone C step C6), with the FPGA's spectrum
+     under it (milestone E4). Built into scope-stream, which serves it and
+     sends one WebSocket frame per screen update, plus a spectrum message
+     when the board has the FFT; both formats are described at the top of
+     scope-stream.c. -->
 <html lang="en">
 <head>
 <meta charset="utf-8">
@@ -11,7 +13,7 @@
 <style>
   :root { color-scheme: dark; --bg: #0d1117; --panel: #161b22; --fg: #c9d1d9;
           --dim: #8b949e; --grid: #21262d; --axis: #30363d; --trace: #3fb950;
-          --trig: #d29922; --bad: #f85149; }
+          --trig: #d29922; --bad: #f85149; --spec: #58a6ff; }
   * { box-sizing: border-box; }
   body { margin: 0; background: var(--bg); color: var(--fg);
          font: 14px/1.4 system-ui, sans-serif; }
@@ -25,6 +27,11 @@
   #plotwrap { position: relative; padding: 8px 12px; }
   canvas { width: 100%; height: calc(100vh - 120px); min-height: 300px;
            display: block; background: var(--bg); }
+  body.spec #plot { height: calc(58vh - 70px); min-height: 220px; }
+  #spec { height: calc(42vh - 70px); min-height: 180px; }
+  #specwrap, .specctl { display: none; }
+  body.spec #specwrap { display: block; padding: 0 12px 8px; }
+  body.spec .specctl { display: inline; }
   #stats { display: flex; flex-wrap: wrap; gap: 4px 22px; padding: 4px 12px 8px;
            font: 13px ui-monospace, monospace; color: var(--dim); }
   #stats b { color: var(--fg); font-weight: 600; }
@@ -49,9 +56,13 @@
     <select id="trig"><option value="1">rising edge</option><option value="0">free run</option></select>
     <label for="level">at</label>
     <input id="level" type="number" min="0" max="4095" step="10" value="2048"> mV</span>
+  <span class="specctl"><label for="win">Window</label>
+    <select id="win"><option value="1">Hann</option><option value="0">rectangular</option></select></span>
+  <span class="specctl"><label><input id="fir" type="checkbox"> low-pass (FIR, fs/10)</label></span>
   <span id="conn">connecting…</span>
 </header>
 <div id="plotwrap"><canvas id="plot"></canvas></div>
+<div id="specwrap"><canvas id="spec"></canvas></div>
 <div id="stats">
   <span>rate <b id="s_rate">–</b></span>
   <span>frames <b id="s_fps">–</b></span>
@@ -61,6 +72,9 @@
   <span>scope-stream <b id="s_self">–</b></span>
   <span>skipped frames <b id="s_skip">–</b></span>
   <span id="s_trig"></span>
+  <span class="specctl">spectra <b id="s_sfps">–</b></span>
+  <span class="specctl">peak <b id="s_peak">–</b></span>
+  <span class="specctl" id="sgapbox">gaps <b id="s_sgap">–</b></span>
 </div>
 <script>
 "use strict";
@@ -70,7 +84,13 @@ const TB = [10e-6, 20e-6, 50e-6, 100e-6, 200e-6, 500e-6, 1e-3, 2e-3, 5e-3,
             10e-3, 20e-3, 50e-3, 100e-3, 200e-3, 500e-3, 1];
 const $ = id => document.getElementById(id);
 const canvas = $("plot"), ctx = canvas.getContext("2d");
+const scv = $("spec"), sctx = scv.getContext("2d");
 let ws = null, last = null, rateSet = 100000, fpsCount = 0, fpsShown = 0;
+let spec = null, specCount = 0;
+// Spectrum: 1024-point FFT, 512 bins from 0 to fs/2. dB relative to a
+// full-scale sine (amplitude 2048 codes): its bin is 2048 * 512 times the
+// window's coherent gain (0.5 for Hann, 1 rectangular).
+const DB_TOP = 0, DB_BOTTOM = -120, SPEC_DIVS_X = 10;
 
 function fmtTime(s) {
   if (s >= 1) return s + " s";
@@ -97,13 +117,19 @@ $("tb").onchange = sendSettings;
 $("trig").onchange = sendSettings;
 $("level").onchange = sendSettings;
 $("rate").onchange = () => { send("rate " + $("rate").value); };
+$("win").onchange = () => { send("win " + $("win").value); };
+$("fir").onchange = () => { send("fir " + ($("fir").checked ? 1 : 0)); };
 
 function resize() {
   const r = canvas.getBoundingClientRect(), d = window.devicePixelRatio || 1;
   canvas.width = Math.round(r.width * d);
   canvas.height = Math.round(r.height * d);
+  const q = scv.getBoundingClientRect();
+  scv.width = Math.round(q.width * d);
+  scv.height = Math.round(q.height * d);
   sendSettings();
   draw();
+  drawSpec();
 }
 window.addEventListener("resize", resize);
 
@@ -153,8 +179,70 @@ function draw() {
   ctx.stroke();
 }
 
+function fmtHz(f) {
+  return f >= 1000 ? +(f / 1000).toPrecision(4) + " kHz" : Math.round(f) + " Hz";
+}
+
+function drawSpec() {
+  const W = scv.width, H = scv.height, d = window.devicePixelRatio || 1;
+  const css = getComputedStyle(document.documentElement);
+  const c = n => css.getPropertyValue(n).trim();
+  sctx.fillStyle = c("--bg"); sctx.fillRect(0, 0, W, H);
+  const rows = (DB_TOP - DB_BOTTOM) / 20;
+  sctx.lineWidth = 1;
+  sctx.strokeStyle = c("--grid");
+  sctx.beginPath();
+  for (let i = 1; i < SPEC_DIVS_X; i++) { const x = Math.round(i * W / SPEC_DIVS_X) + 0.5; sctx.moveTo(x, 0); sctx.lineTo(x, H); }
+  for (let i = 1; i < rows; i++) { const y = Math.round(i * H / rows) + 0.5; sctx.moveTo(0, y); sctx.lineTo(W, y); }
+  sctx.stroke();
+  sctx.strokeStyle = c("--axis");
+  sctx.strokeRect(0.5, 0.5, W - 1, H - 1);
+  sctx.fillStyle = c("--dim");
+  sctx.font = (11 * d) + "px ui-monospace, monospace";
+  for (let i = 0; i <= rows; i++)
+    sctx.fillText((DB_TOP - 20 * i) + " dB", 4 * d, Math.min(H - 4 * d, Math.max(12 * d, i * H / rows - 3 * d)));
+  if (!spec) return;
+  const fs = spec.rate || rateSet;
+  for (let i = 1; i <= SPEC_DIVS_X; i += 2)
+    sctx.fillText(fmtHz(fs / 2 * i / SPEC_DIVS_X), i * W / SPEC_DIVS_X - 40 * d, H - 4 * d);
+
+  // One point per bin, bin 0 (DC) at the left edge, bin 511 at the right.
+  const y = db => (DB_TOP - Math.max(DB_BOTTOM, Math.min(DB_TOP, db))) * (H - 2) / (DB_TOP - DB_BOTTOM) + 1;
+  sctx.strokeStyle = c("--spec"); sctx.lineWidth = Math.max(1, d);
+  sctx.beginPath();
+  for (let k = 0; k < spec.bins; k++) {
+    const x = (k + 0.5) * W / spec.bins;
+    if (k === 0) sctx.moveTo(x, y(spec.db[k])); else sctx.lineTo(x, y(spec.db[k]));
+  }
+  sctx.stroke();
+}
+
+function onSpectrum(buf) {
+  const h = new Uint32Array(buf, 0, 8), n = h[3];
+  const v = new Int32Array(buf, 32, 2 * n);
+  const full = 2048 * 512 * ((h[4] & 1) ? 0.5 : 1);
+  const db = new Float32Array(n);
+  let peak = 2;			// skip DC (bins 0 and 1, the window's spread)
+  for (let k = 0; k < n; k++) {
+    const m = Math.hypot(v[2 * k], v[2 * k + 1]);
+    db[k] = m > 0 ? 20 * Math.log10(m / full) : -200;
+    if (k >= 2 && db[k] > db[peak]) peak = k;
+  }
+  spec = { frames: h[1], rate: h[2], bins: n, flags: h[4], gaps: h[5], torn: h[6], db };
+  specCount++;
+  if (!document.body.classList.contains("spec")) {
+    document.body.classList.add("spec");	// the board has the FFT: show it
+    resize();
+  }
+  $("s_peak").textContent = fmtHz(peak * spec.rate / 1024) + ", " + db[peak].toFixed(1) + " dB";
+  $("s_sgap").textContent = spec.gaps + (spec.torn ? ", " + spec.torn + " torn" : "");
+  $("sgapbox").className = "specctl" + (spec.gaps || spec.torn ? " bad" : "");
+  drawSpec();
+}
+
 function onFrame(buf) {
   const h = new Uint32Array(buf, 0, 16);
+  if (h[0] === 0x31435053) { onSpectrum(buf); return; }
   if (h[0] !== 0x31504353) return;
   last = { rate: h[2], spp: h[3], cols: h[4], flags: h[5], level: h[6], lost: h[7],
            total: h[8] + h[9] * 4294967296, self: h[10] / 10, cpu: h[11] / 10,
@@ -176,7 +264,10 @@ function onFrame(buf) {
   if (last.flags & 2) $("s_trig").textContent += ", PATTERN data";
   draw();
 }
-setInterval(() => { fpsShown = fpsCount; fpsCount = 0; $("s_fps").textContent = fpsShown + "/s"; }, 1000);
+setInterval(() => {
+  fpsShown = fpsCount; fpsCount = 0; $("s_fps").textContent = fpsShown + "/s";
+  $("s_sfps").textContent = specCount + "/s"; specCount = 0;
+}, 1000);
 
 function connect() {
   ws = new WebSocket((location.protocol === "https:" ? "wss://" : "ws://") + location.host + "/ws");

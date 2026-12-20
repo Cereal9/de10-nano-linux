@@ -73,17 +73,19 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 - [Milestone F](docs/milestone-f.md): the FPGA draws the scope screen on
   an HDMI monitor: video timing, the ADV7513 set up by Linux (with a fix
   to mainline `i2c-altera`), the live waveform over a grid, and a text
-  layer Linux writes; board tests and results for F1–F3 and F5
+  layer Linux writes, and the spectrum under the waveform; board tests
+  and results for F1–F5
 - [Video blocks](hw/ip/video/README.md): timing generator, test bars,
-  the scope's capture, frame buffer and renderer, and the text layer,
-  with their testbenches
+  the scope's capture, frame buffer and renderer, the text layer, and
+  the spectrum's levels and renderer, with their testbenches
 
 ### Milestone E: FFT and filter (in progress)
 
 - [Milestone E](docs/milestone-e.md): the FPGA turns the sample stream
   into a spectrum; plan and decisions, the C reference model and its
   board benchmark (E1), the FIR low-pass block (E2), the FFT in the
-  FPGA, checked on the board (E3)
+  FPGA, checked on the board (E3), its spectra to Linux by DMA and on
+  the web page (E4)
 - [FFT and filter blocks](hw/ip/fft/README.md): the blocks and their
   testbenches, checked bit for bit against `sw/fftref`
 

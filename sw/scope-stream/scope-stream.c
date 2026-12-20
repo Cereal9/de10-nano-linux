@@ -49,6 +49,20 @@
 // The display data is min/max per screen column, as real scopes do, so a
 // spike one sample wide still shows when 100 000 samples become 1000
 // columns (choice 9).
+//
+// Spectrum (milestone E4). If the IIO device "ltc2308-fft" is there (the
+// FPGA's FFT, 1024 points), its frames are read too, and the newest whole
+// one goes to the browser after a screen frame, as a second binary message:
+//
+//   [0] magic "SPC1"   [1] frames received   [2] sample rate set, Hz
+//   [3] bins (512)     [4] flags: 1 Hann, 2 FIR, 4 PATTERN
+//   [5] frame number gaps   [6] torn frames   [7] FRAME_DIV
+//   then 512 pairs of i32 {re, im}: the FPGA's bins as they are
+//
+// FRAME_DIV is set so the FPGA sends about as many spectra as screen
+// frames (rate / 1024 / FPS); it changes with the sample rate. The page
+// turns the bins into dB. Text commands "win 0|1" and "fir 0|1" set the
+// window (rectangular, Hann) and the FPGA's low-pass filter.
 
 #define _GNU_SOURCE
 #include <arpa/inet.h>
@@ -96,6 +110,10 @@ static char DEV_DIR[300] = "/dev";
 #define MAX_COLS	4096
 #define HDR_WORDS	16
 #define MAGIC		0x31504353	// "SCP1"
+#define SPC_MAGIC	0x31435053	// "SPC1": a spectrum (E4)
+#define SPC_HDR		8
+#define BINS		512
+#define FFT_WORDS	(2 * BINS)	// an FFT frame: re, im per bin
 #define MIN_RATE	1000
 #define MAX_RATE	373134		// DIV 134 at 50 MHz
 #define TRIG_HYST	20		// codes: the input must go this far below the level first
@@ -106,6 +124,7 @@ static char DEV_DIR[300] = "/dev";
 
 static volatile sig_atomic_t stop;
 static char devdir[600];
+static int pattern_on;
 
 // ---- Small helpers (as in sw/seqcheck) --------------------------------------
 
@@ -117,7 +136,7 @@ static void on_signal(int sig)
 
 static int write_file(const char *path, const char *value)
 {
-	int fd = open(path, O_WRONLY);
+	int fd = open(path, O_WRONLY | O_TRUNC);	// O_TRUNC: for the plain files of SCOPE_TEST_ROOT
 	ssize_t n;
 
 	if (fd < 0) {
@@ -158,7 +177,9 @@ static long read_dev_long(const char *name)
 	return v;
 }
 
-static int find_device(void)
+// The IIO device called `want` ("ltc2308\n"): its number, and its sysfs
+// directory in `dir`; -1 if there is none.
+static int find_named(const char *want, char *dir, size_t len)
 {
 	DIR *d = opendir(SYS_IIO);
 	struct dirent *e;
@@ -176,8 +197,8 @@ static int find_device(void)
 		f = fopen(path, "r");
 		if (!f)
 			continue;
-		if (fgets(name, sizeof(name), f) && !strcmp(name, "ltc2308\n")) {
-			snprintf(devdir, sizeof(devdir), "%s/%s", SYS_IIO, e->d_name);
+		if (fgets(name, sizeof(name), f) && !strcmp(name, want)) {
+			snprintf(dir, len, "%s/%s", SYS_IIO, e->d_name);
 			found = atoi(e->d_name + 10);
 		}
 		fclose(f);
@@ -186,6 +207,11 @@ static int find_device(void)
 	}
 	closedir(d);
 	return found;
+}
+
+static int find_device(void)
+{
+	return find_named("ltc2308\n", devdir, sizeof(devdir));
 }
 
 static int cpu_times(unsigned long long *busy, unsigned long long *total)
@@ -407,7 +433,7 @@ static uint64_t frame_start(int *triggered)
 // ---- WebSocket connection ----------------------------------------------------------
 
 static int client = -1;			// the browser's WebSocket, or -1
-static uint8_t out_buf[HDR_WORDS * 4 + MAX_COLS * 4 + 16];
+static uint8_t out_buf[HDR_WORDS * 4 + MAX_COLS * 4 + 16 + 8 + SPC_HDR * 4 + BINS * 8];
 static size_t out_len, out_off;		// a frame still being sent
 static uint8_t in_buf[4096];
 static size_t in_len;
@@ -415,6 +441,115 @@ static uint32_t frames, skipped;
 #ifdef SCOPE_SELFCHECK
 static uint64_t selfchecked;	// columns checked against a full scan
 #endif
+
+// ---- Spectrum (milestone E4) ------------------------------------------------------
+
+static char fftdir[600];		// sysfs directory, "" if no FFT device
+static int fft_fd = -1;
+static uint32_t fft_frame[FFT_WORDS];	// the frame being read
+static size_t fft_fill;			// bytes of it so far
+static uint32_t spec[FFT_WORDS];	// the newest whole frame
+static int spec_new, fft_hann = 1, fft_fir;
+static uint32_t spec_frames, spec_gaps, spec_torn, fft_div = 1, spec_sec;
+static long spec_tag = -1;
+static int fps_set = 30;
+
+static int write_fft(const char *name, const char *value)
+{
+	char path[700];
+
+	snprintf(path, sizeof(path), "%s/%s", fftdir, name);
+	return write_file(path, value);
+}
+
+// (Re)start the FFT stream: FRAME_DIV for about one spectrum a screen
+// frame at this sample rate (FRAME_DIV only changes while stopped).
+static void fft_start(long rate)
+{
+	char num[24];
+	long div = (rate + 1024L * fps_set / 2) / (1024L * fps_set);
+
+	if (!fftdir[0])
+		return;
+	fft_div = (uint32_t)(div < 1 ? 1 : div);
+	snprintf(num, sizeof(num), "%u", fft_div);
+	write_fft("buffer/enable", "0");
+	write_fft("frame_div", num);
+	write_fft("window", fft_hann ? "hann" : "rect");
+	write_fft("fir", fft_fir ? "1" : "0");
+	write_fft("pattern", pattern_on ? "1" : "0");
+	write_fft("scan_elements/in_voltage0_en", "1");
+	write_fft("buffer/length", "65536");
+	fft_fill = 0;
+	spec_tag = -1;
+	write_fft("buffer/enable", "1");
+}
+
+// Whole frames only; check each one's number, keep the newest.
+static void fft_read(void)
+{
+	ssize_t n;
+
+	while ((n = read(fft_fd, (uint8_t *)fft_frame + fft_fill,
+			 sizeof(fft_frame) - fft_fill)) > 0) {
+		uint32_t tag, i;
+
+		fft_fill += (size_t)n;
+		if (fft_fill < sizeof(fft_frame))
+			continue;
+		fft_fill = 0;
+		tag = fft_frame[0] >> 24;
+		for (i = 1; i < FFT_WORDS && fft_frame[i] >> 24 == tag; i++)
+			;
+		if (i < FFT_WORDS) {
+			spec_torn++;
+			continue;
+		}
+		if (spec_tag >= 0 && tag != ((uint32_t)spec_tag + fft_div) % 256)
+			spec_gaps++;
+		spec_tag = tag;
+		memcpy(spec, fft_frame, sizeof(spec));
+		spec_new = 1;
+		spec_frames++;
+		spec_sec++;
+	}
+}
+
+// Append the newest spectrum to out_buf as a second WebSocket message.
+static void put32(uint8_t *p, uint32_t v);
+static uint32_t rate_set;
+
+static void append_spectrum(void)
+{
+	size_t plen = SPC_HDR * 4 + BINS * 8;
+	uint8_t *p = out_buf + out_len;
+	uint32_t i, flags = 0;
+
+	if (!spec_new)
+		return;
+	spec_new = 0;
+	p[0] = 0x82;			// FIN, binary
+	p[1] = 126;
+	p[2] = (uint8_t)(plen >> 8);
+	p[3] = (uint8_t)plen;
+	p += 4;
+	if (fft_hann) flags |= 1;
+	if (fft_fir) flags |= 2;
+	if (pattern_on) flags |= 4;
+	put32(p + 0, SPC_MAGIC);
+	put32(p + 4, spec_frames);
+	put32(p + 8, rate_set);
+	put32(p + 12, BINS);
+	put32(p + 16, flags);
+	put32(p + 20, spec_gaps);
+	put32(p + 24, spec_torn);
+	put32(p + 28, fft_div);
+	p += SPC_HDR * 4;
+	// The 24-bit values, sign-extended to 32.
+	for (i = 0; i < FFT_WORDS; i++)
+		put32(p + 4 * i, (uint32_t)((int32_t)(spec[i] << 8) >> 8));
+	out_len += 4 + plen;
+}
 
 static void client_close(void)
 {
@@ -474,6 +609,13 @@ static void command(const char *s)
 		if (v > MAX_RATE) v = MAX_RATE;
 		snprintf(num, sizeof(num), "%ld", v);
 		write_dev("sampling_frequency", num);
+		fft_start(v);		// FRAME_DIV follows the rate
+	} else if (!strcmp(name, "win") && fftdir[0]) {
+		fft_hann = v != 0;
+		write_fft("window", fft_hann ? "hann" : "rect");
+	} else if (!strcmp(name, "fir") && fftdir[0]) {
+		fft_fir = v != 0;
+		write_fft("fir", fft_fir ? "1" : "0");
 	}
 }
 
@@ -545,8 +687,7 @@ static void put32(uint8_t *p, uint32_t v)
 }
 
 // Status figures, updated once a second.
-static uint32_t rate_meas, cpu_self10, cpu_all10, rate_set;
-static int pattern_on;
+static uint32_t rate_meas, cpu_self10, cpu_all10;
 
 static void send_frame(void)
 {
@@ -668,6 +809,7 @@ static void send_frame(void)
 		p[2] = (uint8_t)mx; p[3] = (uint8_t)(mx >> 8);
 		p += 4;
 	}
+	append_spectrum();
 	out_off = 0;
 	client_flush();
 }
@@ -786,7 +928,7 @@ static void usage(void)
 
 int main(int argc, char **argv)
 {
-	int port = 8080, fps = 30, quiet = 0, opt, devnum, fd, lsock, tfd, one = 1;
+	int port = 8080, fps = 30, quiet = 0, opt, devnum, fftnum, fd, lsock, tfd, one = 1;
 	long rate = 100000;
 	char path[400], num[24], old_pattern[8] = "N";
 	const char *test_root = getenv("SCOPE_TEST_ROOT");
@@ -860,6 +1002,21 @@ int main(int argc, char **argv)
 		fprintf(stderr, "scope-stream: %s: %s\n", path, strerror(errno));
 		return 1;
 	}
+	// The spectrum, if the FPGA and driver have it (milestone E4).
+	fps_set = fps;
+	fftnum = find_named("ltc2308-fft\n", fftdir, sizeof(fftdir));
+	if (fftnum >= 0) {
+		snprintf(path, sizeof(path), "%s/iio:device%d", DEV_DIR, fftnum);
+		fft_fd = open(path, O_RDONLY | O_NONBLOCK);
+		if (fft_fd < 0) {
+			fprintf(stderr, "scope-stream: %s: %s (no spectrum)\n", path, strerror(errno));
+			fftdir[0] = '\0';
+		}
+	} else {
+		fftdir[0] = '\0';
+	}
+	snprintf(path, sizeof(path), "%s/iio:device%d", DEV_DIR, devnum);
+
 	tfd = timerfd_create(CLOCK_MONOTONIC, TFD_NONBLOCK);
 	its.it_interval.tv_sec = 0;
 	its.it_interval.tv_nsec = 1000000000L / fps;
@@ -872,23 +1029,26 @@ int main(int argc, char **argv)
 	if (write_dev("buffer/enable", "1"))
 		return 1;
 	rate_set = (uint32_t)read_dev_long("sampling_frequency");
-	printf("scope-stream: %s at %u Hz%s, http://<this board>:%d/\n", path,
-	       rate_set, pattern_on ? ", PATTERN" : "", port);
+	fft_start(rate_set);
+	printf("scope-stream: %s at %u Hz%s%s, http://<this board>:%d/\n", path,
+	       rate_set, pattern_on ? ", PATTERN" : "",
+	       fftdir[0] ? ", with the spectrum" : "", port);
 	fflush(stdout);
 	cpu_times(&b0, &t0);
 	last = clock_s(CLOCK_MONOTONIC);
 	cpu_last = clock_s(CLOCK_PROCESS_CPUTIME_ID);
 
 	while (!stop) {
-		struct pollfd pf[4] = {
+		struct pollfd pf[5] = {
 			{ .fd = fd, .events = POLLIN },
 			{ .fd = lsock, .events = POLLIN },
 			{ .fd = tfd, .events = POLLIN },
+			{ .fd = fft_fd, .events = POLLIN },	// -1: ignored
 			{ .fd = client, .events = POLLIN | (out_len ? POLLOUT : 0) },
 		};
 		double t;
 
-		if (poll(pf, client >= 0 ? 4 : 3, 1000) < 0) {
+		if (poll(pf, client >= 0 ? 5 : 4, 1000) < 0) {
 			if (errno == EINTR)
 				continue;
 			perror("scope-stream: poll");
@@ -910,11 +1070,13 @@ int main(int argc, char **argv)
 		}
 		if (pf[1].revents & POLLIN)
 			http_accept(lsock);
-		if (client >= 0 && (pf[3].revents & (POLLERR | POLLHUP)))
+		if (fft_fd >= 0 && (pf[3].revents & POLLIN))
+			fft_read();
+		if (client >= 0 && (pf[4].revents & (POLLERR | POLLHUP)))
 			client_close();
-		if (client >= 0 && (pf[3].revents & POLLIN))
+		if (client >= 0 && (pf[4].revents & POLLIN))
 			client_read();
-		if (client >= 0 && (pf[3].revents & POLLOUT))
+		if (client >= 0 && (pf[4].revents & POLLOUT))
 			client_flush();
 		if (pf[2].revents & POLLIN) {
 			uint64_t ticks;
@@ -935,18 +1097,29 @@ int main(int argc, char **argv)
 			rate_set = (uint32_t)read_dev_long("sampling_frequency");
 			if (!quiet) {
 				printf("%8.0f Hz, %" PRIu64 " lost, %s, %u frames sent, %u skipped, "
-				       "self %.1f%%, CPU %.1f%%\n", rate_meas > 0 ? (double)rate_meas : 0.0,
+				       "self %.1f%%, CPU %.1f%%", rate_meas > 0 ? (double)rate_meas : 0.0,
 				       lost, client >= 0 ? "browser connected" : "no browser",
 				       frames, skipped, cpu_self10 / 10.0, cpu_all10 / 10.0);
+				if (fftdir[0])
+					printf(", spectra %u/s (%u gaps, %u torn)", spec_sec,
+					       spec_gaps, spec_torn);
+				printf("\n");
 				fflush(stdout);
 			}
 			sec_count = 0;
+			spec_sec = 0;
 			last = t;
 			cpu_last = c;
 		}
 	}
 
 	write_dev("buffer/enable", "0");
+	if (fftdir[0]) {
+		write_fft("buffer/enable", "0");
+		close(fft_fd);
+		printf("scope-stream: %u spectra, %u gaps, %u torn\n", spec_frames,
+		       spec_gaps, spec_torn);
+	}
 	client_close();
 	close(fd);
 	close(lsock);

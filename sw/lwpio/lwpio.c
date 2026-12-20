@@ -22,8 +22,11 @@
 //                       write a string from that cell on (colour 0-7: white,
 //                       yellow, cyan, green, magenta, red, light blue, grey)
 //   lwpio fft           hw/adc only: the FFT's registers (ID, CTRL, FRAMES,
-//                       CYCLES, CHECK, DROPPED)
-//   lwpio fft ctrl <n>  write CTRL ([0] EN, [1] WINDOW, [2] PATTERN, [3] FIR)
+//                       CYCLES, CHECK, DROPPED; since E4 the DMA's STATUS,
+//                       FRAME_DIV, ring, SENT, LOST)
+//   lwpio fft ctrl <n>  write CTRL ([0] EN, [1] WINDOW, [2] PATTERN, [3] FIR,
+//                       [4] IRQ_EN, [5] DMA). The driver owns the DMA bits
+//                       while the ltc2308-fft buffer runs
 //   lwpio fft pattern hann|rect
 //                       restart the FFT on its PATTERN input and print
 //                       CHECK for the next 8 frames, with which ramp each
@@ -153,6 +156,14 @@ static int check_ready(void)
 #define FFT_CYCLES     (FFT_OFF + 0x0Cu)	// [15:0] clocks of 50 MHz a frame
 #define FFT_CHECK      (FFT_OFF + 0x10u)	// sum of re + im over the bins
 #define FFT_DROPPED    (FFT_OFF + 0x14u)
+#define FFT_STATUS     (FFT_OFF + 0x18u)	// E4: [0] BLK [1] OVF [2] ERR [3] IDLE
+#define FFT_DIV        (FFT_OFF + 0x1Cu)	// E4: one frame in FRAME_DIV to the ring
+#define FFT_DMA_BASE   (FFT_OFF + 0x20u)
+#define FFT_DMA_SIZE   (FFT_OFF + 0x24u)
+#define FFT_DMA_WPTR   (FFT_OFF + 0x2Cu)
+#define FFT_DMA_RPTR   (FFT_OFF + 0x30u)
+#define FFT_SENT       (FFT_OFF + 0x34u)
+#define FFT_LOST       (FFT_OFF + 0x38u)
 #define FFT_ID_MAGIC   0x4646u			// "FF", ID[31:16]
 #define FFT_EN         0x1u
 #define FFT_WINDOW     0x2u
@@ -341,13 +352,25 @@ static int fft(volatile uint32_t *base, int argc, char **argv)
 		       (ctrl & 4u) ? "PATTERN" : "ADC", (ctrl & 8u) ? ", FIR" : "");
 		printf("     FRAMES %u, CYCLES %u (%.1f us a frame), CHECK 0x%08x, DROPPED %u\n",
 		       r[FFT_FRAMES / 4], cyc, cyc / 50.0, r[FFT_CHECK / 4], r[FFT_DROPPED / 4]);
+		if ((id & 0xffffu) >= 0x0101u) {	// 1.1: the DMA (E4)
+			uint32_t st = r[FFT_STATUS / 4];
+
+			printf("     DMA %s%s, STATUS 0x%x (%s%s%s%s), FRAME_DIV %u\n",
+			       (ctrl & 0x20u) ? "on" : "off", (ctrl & 0x10u) ? " with IRQ" : "", st,
+			       (st & 1u) ? "BLK " : "", (st & 2u) ? "OVF " : "",
+			       (st & 4u) ? "ERR " : "", (st & 8u) ? "IDLE" : "busy",
+			       r[FFT_DIV / 4]);
+			printf("     ring 0x%08x + %u, WPTR %u, RPTR %u, SENT %u, LOST %u\n",
+			       r[FFT_DMA_BASE / 4], r[FFT_DMA_SIZE / 4], r[FFT_DMA_WPTR / 4],
+			       r[FFT_DMA_RPTR / 4], r[FFT_SENT / 4], r[FFT_LOST / 4]);
+		}
 		return 0;
 	}
 	if (argc == 4 && strcmp(argv[2], "ctrl") == 0) {
 		char *end;
 		unsigned long v = strtoul(argv[3], &end, 0);
 
-		if (*end != '\0' || v > 0xfu)
+		if (*end != '\0' || v > 0x3fu)
 			usage();
 		r[FFT_CTRL / 4] = (uint32_t)v;
 		return 0;

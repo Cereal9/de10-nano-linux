@@ -44,7 +44,17 @@
 //   hdmi_text ─we, addr, data─> text_buf ─cell─> text_render ─> HDMI_TX_D/DE/HS/VS
 //                                                 ^ scope_render's rgb, DE, syncs
 //
-//   FPGA_CLK1_50 ─> PLL ─> pix_clk ─┬─> video_timing, scope_render, text_render, read sides
+// The spectrum (F4) takes the bottom half of the screen; the waveform fits
+// the top half (scope_render with V_ACTIVE 240). fft_stream's bins go to
+// spec_mag, which turns each into a log level and writes whole frames into
+// a second scope_frame_buf; spec_render draws them, and a multiplexer picks
+// its pixel or scope_render's by row, as text_render's background:
+//
+//   fft_stream ─bins─> spec_mag ─levels─> scope_frame_buf ─> spec_render ─rgb, lower─┐
+//                                         (512 x 8 bits)                             v
+//                                                           scope_render ─rgb─> mux ─> text_render
+//
+//   FPGA_CLK1_50 ─> PLL ─> pix_clk ─┬─> video_timing, scope_render, spec_render, text_render, read sides
 //                    │ locked       │
 //                    └──> reset_sync ─pix_rst_n     DDIO, inverted ─> HDMI_TX_CLK
 //
@@ -116,6 +126,9 @@ module de10_nano_adc (
 	wire        fft_en, fft_window, fft_pattern, fft_fir;	// FFT (E3)
 	wire [31:0] fft_frames, fft_check, fft_dropped;
 	wire [15:0] fft_cycles;
+	wire        fft_bin_valid;			// the spectrum, to fft_regs' DMA (E4) and spec_mag (F4)
+	wire [8:0]  fft_bin;
+	wire [23:0] fft_re, fft_im;
 	wire        hdmi_int = int_sync[1];
 
 	soc_system u0 (
@@ -159,6 +172,10 @@ module de10_nano_adc (
 		.fft_cycles         (fft_cycles),
 		.fft_check          (fft_check),
 		.fft_dropped        (fft_dropped),
+		.fft_bin_valid      (fft_bin_valid),
+		.fft_bin            (fft_bin),
+		.fft_re             (fft_re),
+		.fft_im             (fft_im),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),
@@ -327,7 +344,7 @@ module de10_nano_adc (
 	wire [23:0] scope_rgb;
 	wire        scope_de, scope_hs, scope_vs;
 
-	scope_render u_render (
+	scope_render #(.V_ACTIVE(240)) u_render (	// the top half (F4)
 		.clk      (pix_clk),
 		.rst_n    (pix_rst_n),
 		.x        (vx),
@@ -343,11 +360,11 @@ module de10_nano_adc (
 		.vsync    (scope_vs)
 	);
 
-	// --- FFT (milestone E3) -------------------------------------------------
+	// --- FFT (milestones E3, E4) ---------------------------------------------
 
 	// 1024-point FFT on the same samples as the scope, controlled and
-	// watched through fft_regs (0xFF200140). The bins aren't used yet:
-	// E4 sends them to memory by DMA, F4 draws them.
+	// watched through fft_regs (0xFF200140). The bins go back to fft_regs,
+	// whose DMA writes the frames Linux wants into a ring in DDR (E4).
 	fft_stream u_fft (
 		.clk       (clk),
 		.rst_n     (rst_n),
@@ -361,13 +378,68 @@ module de10_nano_adc (
 		.cycles    (fft_cycles),
 		.check     (fft_check),
 		.dropped   (fft_dropped),
-		/* verilator lint_off PINCONNECTEMPTY */
-		.bin_valid (),
-		.bin       (),
-		.re        (),
-		.im        ()
-		/* verilator lint_on PINCONNECTEMPTY */
+		.bin_valid (fft_bin_valid),
+		.bin       (fft_bin),
+		.re        (fft_re),
+		.im        (fft_im)
 	);
+
+	// --- Spectrum screen (milestone F4) -----------------------------------
+
+	// Every FFT frame's bins as log levels; a whole frame goes into the
+	// back bank whenever it is free, so the screen shows the newest whole
+	// spectrum each video frame. No Linux in the path: the window and FIR
+	// are whatever fft_regs' CTRL says (Hann, no FIR from reset).
+	wire       lvl_we, spec_done, spec_ready;
+	wire [8:0] lvl_w, lvl_r;
+	wire [7:0] lvl_wdata, lvl_rdata;
+
+	spec_mag u_spec_mag (
+		.clk      (clk),
+		.rst_n    (rst_n),
+		.in_valid (fft_bin_valid),
+		.in_bin   (fft_bin),
+		.re       (fft_re),
+		.im       (fft_im),
+		.ready    (spec_ready),
+		.wr_en    (lvl_we),
+		.wr_addr  (lvl_w),
+		.wr_data  (lvl_wdata),
+		.done     (spec_done)
+	);
+
+	scope_frame_buf #(.CW(9), .DW(8)) u_spec_frame (	// swaps with the scope's
+		.wclk   (clk),
+		.wrst_n (rst_n),
+		.we     (lvl_we),
+		.waddr  (lvl_w),
+		.wdata  (lvl_wdata),
+		.done   (spec_done),
+		.ready  (spec_ready),
+		.rclk   (pix_clk),
+		.rrst_n (pix_rst_n),
+		.raddr  (lvl_r),
+		.rdata  (lvl_rdata),
+		.swap   (vy == 12'd480 && vx == 12'd0)
+	);
+
+	wire [23:0] spec_rgb;
+	wire        spec_lower;
+
+	spec_render u_spec (			// the bottom half, rows 240 to 479
+		.clk     (pix_clk),
+		.rst_n   (pix_rst_n),
+		.x       (vx),
+		.y       (vy),
+		.rd_addr (lvl_r),
+		.rd_data (lvl_rdata),
+		.rgb     (spec_rgb),
+		.lower   (spec_lower)
+	);
+
+	// Both renderers are three clocks behind video_timing, so their pixels
+	// meet in step; DE and the syncs come from scope_render.
+	wire [23:0] screen_rgb = spec_lower ? spec_rgb : scope_rgb;
 
 	// --- Text layer (milestone F5) ----------------------------------------
 
@@ -397,7 +469,7 @@ module de10_nano_adc (
 		.de_in    (v_de),
 		.buf_addr (txt_raddr),
 		.buf_data (txt_rdata),
-		.bg_rgb   (scope_rgb),
+		.bg_rgb   (screen_rgb),
 		.bg_de    (scope_de),
 		.bg_hsync (scope_hs),
 		.bg_vsync (scope_vs),
