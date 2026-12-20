@@ -42,6 +42,8 @@ Each block has its own testbench; `hw/adc/de10_nano_adc.v` wires them up.
 | 7 | `text_buf` | 80 × 30 cells of `{colour, char}` in block RAM, written at 50 MHz, read at the pixel clock | — |
 | 8 | `text_regs` | Avalon-MM registers for Linux at 0xFF200100: ID, CTRL.ENABLE, GEOM, ADDR, DATA (writes a cell and steps ADDR); Platform Designer component `text_regs_hw.tcl` | 7 |
 | 9 | `text_render` | Pixel clock: cell, glyph row and bit for each pixel; draws the text over `scope_render`'s picture, transparent elsewhere; drives the pins (four stages from `video_timing`) | 1, 5, 6, 7 |
+| 10 | `spec_mag` | 50 MHz: each FFT bin's magnitude (max + 3/8 min of \|re\|, \|im\|) as a log2 level in 5.3 fixed point; writes a whole frame of 512 levels when the back bank is free, or skips it | — |
+| 11 | `spec_render` | Pixel clock: the spectrum in the bottom half, one bin a column from x = 64, 0 dB at the top to −120 dB, 2 rows a dB; trace joined column to column, border and dotted grid; `lower` says the pixel is its own. Three stages, like `scope_render` | 1, 4, 10 |
 
 Testbenches (`tb/`):
 
@@ -71,6 +73,22 @@ Testbenches (`tb/`):
   sine; checks the trace's height, no empty column and the trigger point,
   and writes the frame to `out/build/sim/scope_frame.ppm`, a picture of
   what the monitor should show.
+- `tb_spec_mag.v`: frames of random bins of every size plus the edges
+  (0, ±1, −2²³, powers of two, re = im); each level against an exact
+  model and against the true magnitude in dB (−1.55 to +0.6 dB); frames
+  whole or skipped by `ready` at bin 0, `done` with bin 511, cut frames,
+  back to back with `ready` falling after `done`, reset mid-frame and
+  with bin 0 in the pipeline.
+- `tb_spec_render.v`: `video_timing` drives it; every pixel of two frames
+  against a model (rows from levels, clipping above 0 dB, the joining
+  rule and bin 0 not joined, border, grid, margins black); `lower` on
+  every clock.
+- `tb_spec_frame.v`: `spec_mag`, a `scope_frame_buf` of 512 levels and
+  `spec_render` with `scope_render` (V_ACTIVE 240) in the top half, as
+  the top level wires them; frames alternate between two spectra and the
+  picture must show exactly one (no mixed frames), the peak at 0 dB, its
+  neighbour at −6 dB, the noise floor where it belongs. Writes
+  `out/build/sim/spec_frame.ppm`.
 - `tb_font_rom.v`: glyphs byte for byte against `font_8x16.c`, and all
   2048 bytes by ink count and a position-weighted sum from the C file.
 - `tb_text_buf.v`: the two real clocks; blank at start, a pattern in
