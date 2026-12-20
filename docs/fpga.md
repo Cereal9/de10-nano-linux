@@ -164,6 +164,7 @@ DE10-Nano GHRD `.qsf`.
 | GIC SPI 43 | `f2h_irq0[3]` | `hdmi_int_pio` interrupt, level-high |
 | `0xFF2000C0` | `hdmi_i2c`, Intel's `altera_avalon_i2c` | I2C to the ADV7513 HDMI transmitter, 100 kHz |
 | GIC SPI 42 | `f2h_irq0[2]` | `hdmi_i2c` interrupt |
+| `0xFF200100` | `hdmi_text` (`hw/ip/video/rtl/text_regs.v`), 16 registers | the text layer: ID, CTRL, GEOM, ADDR, DATA; map in [milestone-f.md](milestone-f.md#f5-text-layer); `lwpio text` writes it |
 
 Outside Platform Designer, in the top level: `ltc2308_ctrl` drives the ADC
 pins, takes its run bit and sample period from `adc_regs`, and hands each
@@ -173,7 +174,8 @@ the top level: a 25.175 MHz pixel clock PLL and the scope screen
 (`hw/ip/video/`): `scope_capture` keeps one screen of the same samples as
 `{max, min}` columns, `scope_frame_buf` carries them to the pixel clock,
 and `video_timing` with `scope_render` draws them over a grid on the
-ADV7513's 24-bit RGB input. SW[3:1] set the timebase. Open-drain buffers
+ADV7513's 24-bit RGB input. SW[3:1] set the timebase. `text_buf` and
+`text_render` draw text from Linux over that picture. Open-drain buffers
 drive the ADV7513's I2C pins ([milestone-f.md](milestone-f.md)).
 
 In Linux, `hw/adc/adc.dtso` adds the PIO devices as in `hw/base` and the
@@ -284,6 +286,9 @@ sudo ./lwpio key                               # buttons, 1 = pressed
 sudo ./lwpio watch                             # SW -> LED[3:0], KEY -> LED[7:6]
 sudo ./lwpio adc                               # hw/adc: print ADC_IN0 until Ctrl-C
 sudo ./lwpio adc div 50000                     # hw/adc: sample at 1 kHz
+sudo ./lwpio text                              # hw/adc: text layer ID and size
+sudo ./lwpio text 0 1 1 "DE10-Nano scope"      # row 0, column 1, yellow, on HDMI
+sudo ./lwpio text clear                        # blank the text layer
 ```
 
 `lwpio` refuses to run unless the FPGA is configured and the lightweight

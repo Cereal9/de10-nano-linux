@@ -24,6 +24,9 @@
 #   0xFF2000C0  hdmi_i2c  Intel's Avalon I2C master (altera_avalon_i2c,
 #                         64 bytes), the bus to the ADV7513 HDMI transmitter;
 #                         its interrupt is f2h_irq0[2], GIC SPI 42 (F2)
+#   0xFF200100  hdmi_text text layer registers (64 bytes),
+#                         hw/ip/video/rtl/text_regs.v: Linux writes the
+#                         characters drawn over the scope screen (F5)
 #
 # adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
 # aligned to its span (64 bytes).
@@ -133,6 +136,13 @@ set_instance_parameter_value hdmi_int_pio irqType LEVEL
 add_instance hdmi_i2c altera_avalon_i2c
 set_instance_parameter_value hdmi_i2c FIFO_DEPTH 4
 
+# --- Text layer registers (custom component: text_regs_hw.tcl, milestone F5) --
+# 80 x 30 character cells over the scope screen; the buffer and the drawing
+# are in the top level, this is only the bus side.
+add_instance hdmi_text text_regs
+set_instance_parameter_value hdmi_text COLS 80
+set_instance_parameter_value hdmi_text ROWS 30
+
 # --- ADC registers (custom component: ltc2308_regs_hw.tcl) ---------------------
 add_instance adc_regs ltc2308_regs
 set_instance_parameter_value adc_regs MIN_DIV 134
@@ -143,10 +153,10 @@ add_instance adc_stream adc_stream
 set_instance_parameter_value adc_stream AW 10
 
 # --- Clocks and resets ---------------------------------------------------------
-foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock hdmi_int_pio.clk hdmi_i2c.clock} {
+foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock hdmi_int_pio.clk hdmi_i2c.clock hdmi_text.clock} {
 	add_connection clk_0.clk $m
 }
-foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset hdmi_int_pio.reset hdmi_i2c.reset_sink} {
+foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset hdmi_int_pio.reset hdmi_i2c.reset_sink hdmi_text.reset} {
 	add_connection clk_0.clk_reset $r
 	add_connection hps_0.h2f_reset $r
 }
@@ -163,6 +173,7 @@ map hdmi_int_pio.s1 0x0030
 map adc_regs.s0 0x0040
 map adc_stream.s0 0x0080
 map hdmi_i2c.csr 0x00C0
+map hdmi_text.s0 0x0100
 
 # --- DMA: adc_stream.m0 -> FPGA-to-HPS bridge, whole address space ----------------
 add_connection adc_stream.m0 hps_0.f2h_axi_slave
@@ -190,5 +201,6 @@ set_interface_property adc EXPORT_OF adc_regs.adc
 set_interface_property stream EXPORT_OF adc_stream.stream
 set_interface_property hdmi_int EXPORT_OF hdmi_int_pio.external_connection
 set_interface_property hdmi_i2c EXPORT_OF hdmi_i2c.i2c_serial
+set_interface_property text EXPORT_OF hdmi_text.text
 
 save_system soc_system.qsys

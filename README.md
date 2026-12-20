@@ -72,11 +72,11 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 
 - [Milestone F](docs/milestone-f.md): the FPGA draws the scope screen on
   an HDMI monitor: video timing, the ADV7513 set up by Linux (with a fix
-  to mainline `i2c-altera`), and the live waveform over a grid; board
-  tests and results for F1–F3
+  to mainline `i2c-altera`), the live waveform over a grid, and a text
+  layer Linux writes; board tests and results for F1–F3 and F5
 - [Video blocks](hw/ip/video/README.md): timing generator, test bars,
-  and the scope's capture, frame buffer and renderer, with their
-  testbenches
+  the scope's capture, frame buffer and renderer, and the text layer,
+  with their testbenches
 
 ### Appendix
 

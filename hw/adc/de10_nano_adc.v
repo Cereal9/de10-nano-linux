@@ -33,11 +33,18 @@
 // pixel clock, where scope_render draws them (hw/ip/video/README.md):
 //
 //   50 MHz                                          │ pix_clk 25.175 MHz
-//   sample, valid ─> scope_capture ─columns─> scope_frame_buf ─> scope_render ─> HDMI_TX_D/DE/HS/VS
+//   sample, valid ─> scope_capture ─columns─> scope_frame_buf ─> scope_render ─> (text_render) ─> HDMI_TX_D/DE/HS/VS
 //   SW[3:1] ─2 FFs─> ^ (timebase)                   │   ^ swap         ^ x, y, DE, syncs
 //                                                   │   └──────── video_timing
 //
-//   FPGA_CLK1_50 ─> PLL ─> pix_clk ─┬─> video_timing, scope_render, read side of the buffer
+// Text (F5) is drawn over that picture: Linux writes characters through
+// hdmi_text (0xFF200100) into text_buf, and text_render puts them over
+// scope_render's pixels on their way to the pins:
+//
+//   hdmi_text ─we, addr, data─> text_buf ─cell─> text_render ─> HDMI_TX_D/DE/HS/VS
+//                                                 ^ scope_render's rgb, DE, syncs
+//
+//   FPGA_CLK1_50 ─> PLL ─> pix_clk ─┬─> video_timing, scope_render, text_render, read sides
 //                    │ locked       │
 //                    └──> reset_sync ─pix_rst_n     DDIO, inverted ─> HDMI_TX_CLK
 //
@@ -103,6 +110,9 @@ module de10_nano_adc (
 	reg  [1:0]  int_sync = 2'b00;		// HDMI_TX_INT, two flip-flops
 	reg  [2:0]  tbase_s0 = 3'd0;		// SW[3:1], two flip-flops
 	reg  [2:0]  tbase_s1 = 3'd0;
+	wire        txt_we, txt_en;		// text layer (F5)
+	wire [11:0] txt_waddr, txt_raddr;
+	wire [9:0]  txt_wdata, txt_rdata;
 	wire        hdmi_int = int_sync[1];
 
 	soc_system u0 (
@@ -130,6 +140,12 @@ module de10_nano_adc (
 		.hdmi_i2c_sda_oe    (i2c_sda_oe),
 		.hdmi_i2c_scl_oe    (i2c_scl_oe),
 		.hdmi_int_export    (hdmi_int),
+
+		// Text layer registers (milestone F5): writes into text_buf
+		.text_buf_we        (txt_we),
+		.text_buf_waddr     (txt_waddr),
+		.text_buf_wdata     (txt_wdata),
+		.text_enable        (txt_en),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),
@@ -295,8 +311,9 @@ module de10_nano_adc (
 		.swap   (vy == 12'd480 && vx == 12'd0)
 	);
 
-	// Its output registers drive the pins directly (FAST_OUTPUT_REGISTER
-	// in the .qsf puts them in the I/O cells).
+	wire [23:0] scope_rgb;
+	wire        scope_de, scope_hs, scope_vs;
+
 	scope_render u_render (
 		.clk      (pix_clk),
 		.rst_n    (pix_rst_n),
@@ -307,6 +324,44 @@ module de10_nano_adc (
 		.vsync_in (v_vs),
 		.rd_addr  (col_r),
 		.rd_data  (col_rdata),
+		.rgb      (scope_rgb),
+		.de       (scope_de),
+		.hsync    (scope_hs),
+		.vsync    (scope_vs)
+	);
+
+	// --- Text layer (milestone F5) ----------------------------------------
+
+	// 80 x 30 cells of {colour, character}, written by Linux through
+	// hdmi_text (0xFF200100) on the 50 MHz clock, read on the pixel clock.
+	text_buf u_text_buf (
+		.wclk  (clk),
+		.we    (txt_we),
+		.waddr (txt_waddr),
+		.wdata (txt_wdata),
+		.rclk  (pix_clk),
+		.raddr (txt_raddr),
+		.rdata (txt_rdata)
+	);
+
+	// Draws the characters over scope_render's picture (text wins, the
+	// rest of each cell is the scope). One more stage: video_timing to
+	// the pins is four clocks. Its output registers drive the pins
+	// directly (FAST_OUTPUT_REGISTER in the .qsf puts them in the I/O
+	// cells).
+	text_render u_text (
+		.clk      (pix_clk),
+		.rst_n    (pix_rst_n),
+		.enable   (txt_en),
+		.x        (vx),
+		.y        (vy),
+		.de_in    (v_de),
+		.buf_addr (txt_raddr),
+		.buf_data (txt_rdata),
+		.bg_rgb   (scope_rgb),
+		.bg_de    (scope_de),
+		.bg_hsync (scope_hs),
+		.bg_vsync (scope_vs),
 		.rgb      (HDMI_TX_D),
 		.de       (HDMI_TX_DE),
 		.hsync    (HDMI_TX_HS),
