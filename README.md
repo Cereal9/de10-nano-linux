@@ -79,13 +79,17 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
   the scope's capture, frame buffer and renderer, the text layer, and
   the spectrum's levels and renderer, with their testbenches
 
-### Milestone E: FFT and filter (in progress)
+### Milestone E: FFT and filter (done)
 
 - [Milestone E](docs/milestone-e.md): the FPGA turns the sample stream
   into a spectrum; plan and decisions, the C reference model and its
   board benchmark (E1), the FIR low-pass block (E2), the FFT in the
   FPGA, checked on the board (E3), its spectra to Linux by DMA and on
-  the web page (E4)
+  the web page (E4), the benchmark against the ARM (E5). Headline: the
+  FPGA computes every 1024-point spectrum of the 373 kHz stream in
+  134.5 µs, 2.2× faster than our C FFT on the ARM (not compared with
+  tuned libraries such as FFTW), and a screen's worth of spectra costs
+  Linux about 1 % of the CPU against about 15 % to compute them
 - [FFT and filter blocks](hw/ip/fft/README.md): the blocks and their
   testbenches, checked bit for bit against `sw/fftref`
 

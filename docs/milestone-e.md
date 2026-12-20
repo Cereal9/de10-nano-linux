@@ -1,15 +1,17 @@
 # Milestone E plan: FFT and filter in the FPGA
 
-**Status: in progress.** Plan accepted 2026-12-19
+**Status: done 2026-12-20.** Plan accepted 2026-12-19
 ([decisions](#decisions)). E1's model, golden data and frame benchmark
 are done ([E1 results](#e1-results)); its board recording and live CPU
-load wait for E4. E2, the FIR block, passes simulation and fits
+run were dropped, E5 works the load out from measured parts. E2, the FIR block, passes simulation and fits
 ([E2 results](#e2-results)). E3, the FFT block, runs on the board and
 matches the model ([E3 results](#e3-results)). E4, spectra to Linux by
 DMA next to the raw samples, passes 10 minutes on the board with nothing
 lost and every frame equal to the model, and the web page shows the
-spectrum ([E4 results](#e4-results)). E5, the benchmark, comes after F4
-(order decided 2026-12-20).
+spectrum ([E4 results](#e4-results)). E5 compares it with the ARM, without
+FFTW (dropped 2026-12-20): the FPGA frees the CPU and answers sooner, but
+is not shown to beat the ARM's best code per frame
+([E5 results](#e5-results)).
 
 Goal: the FPGA turns the live ADC stream into a spectrum, 1024 points at
 a time, and sends it to Linux next to the raw samples (and, in F4, to the
@@ -55,11 +57,11 @@ they are.
 | Step | | Done | Evidence |
 |---|---|---|---|
 | E0 | Plan | 2026-12-19 | This file; the open questions decided ([decisions](#decisions)) |
-| E1 | Software reference | 2026-12-19, in part | Fixed model within 48 counts of the DFT (of 2²¹); float FFT 294 µs a frame on the board with NEON; golden files from `make sim`. Recording and live load: with E4 ([E1 results](#e1-results)) |
+| E1 | Software reference | 2026-12-19 | Fixed model within 48 counts of the DFT (of 2²¹); float FFT 294 µs a frame on the board with NEON; golden files from `make sim`. The board recording and the live load run were dropped (2026-12-20); E5 uses measured parts instead ([E1 results](#e1-results)) |
 | E2 | FIR filter block | 2026-12-19 | `tb_fir_lowpass` bit for bit against the model, 16 of 16 mutations caught; alone in Quartus: 1 DSP, 271 ALMs, 10.7 ns slack at 50 MHz ([E2 results](#e2-results)) |
 | E3 | FFT block | 2026-12-19 | On the board: 16 PATTERN frames, both windows, CHECK equal to `fftref`'s; CYCLES 6,725 (134.5 µs a frame); 37 of 37 mutations caught; timing met ([E3 results](#e3-results)) |
 | E4 | In the data path | 2026-12-20 | 10 minutes with both rings at the top rate: 218,630 spectra, all equal to the model, and 227.6 M samples, 0 lost on either; the page shows the spectrum, the pot moves the DC bin, the FIR removes a 31 kHz peak; 29 of 29 mutations caught ([E4 results](#e4-results)) |
-| E5 | Benchmark | | |
+| E5 | Benchmark | 2026-12-20 | 134.5 µs a frame in the FPGA against 294 µs for our C FFT on the ARM; at 30 spectra a second about 1 % of the board's CPU against about 15 %, and 0 % for the HDMI screen. FFTW dropped, so no claim against tuned ARM code ([E5 results](#e5-results)) |
 
 ## Facts this plan relies on
 
@@ -623,6 +625,44 @@ samples, so the live comparison is about CPU freed, and the compute
 comparison is about speed. Both go in, and the ARM side gets its best
 code (NEON, and FFTW if available), not a slow one.
 
+#### E5 results
+
+Done 2026-12-20, from numbers measured in E1, C7, E3 and E4; no new
+board run. **FFTW was dropped** (decided 2026-12-20: it needed a download
+and a cross build for one number). So the ARM's side is our own C FFT,
+and the per-frame speed is not claimed against tuned ARM code: a library
+such as FFTW would likely do a 1024-point FFT on this core in less than
+the FPGA's 134.5 µs.
+
+Measured (M) or worked out from measured parts (W):
+
+| | FPGA | ARM (one Cortex-A9 core) |
+|---|---|---|
+| Time per frame, window + 1024-point FFT | **134.5 µs** (M: `CYCLES` 6,725 at 50 MHz, E3) | 294 µs float, NEON build (M: `fftref bench`, E1); 630 µs for the fixed-point model |
+| CPU for every spectrum at 373 kHz (365 a second), whole board | about 14 % (W: 28.9 % with both rings in E4's test 4, less 14.9 % for the raw stream alone in C7) | about 20 % (W: the raw stream, 14.9 %, plus 365 × 294 µs = 10.7 % of one core, 5.4 % of the board) |
+| CPU for 30 spectra a second (a screen's worth), whole board | about 1 % (W: 1/12 of the above, `FRAME_DIV` 12) | about 15 % (W: it still reads the whole raw stream to have the samples, 14.9 %, plus 0.45 %) |
+| CPU for the spectrum on the HDMI screen | **0 %** (M: F4 draws it with `scope-stream` stopped and the DMA off) | — |
+| Delay, last sample of a frame to its spectrum | about 0.16 ms (W: 134.5 µs of FFT plus 1,024 words of DMA, at least 20 µs) | at least 0.29 ms of FFT after the samples arrive, and they arrive in 4 KiB blocks |
+
+What it says:
+
+- The FPGA's FFT is **2.2× faster than our C FFT** per frame, and costs
+  the CPU nothing to compute.
+- At every frame, the CPU saving is small (about 20 % against 14 % of the
+  board): handing 1,024 words a frame to Linux costs about what reading
+  the samples does, because the driver pushes one word at a time (C7:
+  400 ns a word in `iio_push_to_buffers()`). A bulk push or `mmap` would
+  cut that for both paths.
+- What a scope needs is a screen's worth, and there the FPGA wins
+  clearly: about **1 % of the CPU against 15 %**, because the ARM has to
+  read every sample to compute even a few spectra. On the HDMI screen
+  it is 0 %.
+
+Headline (README): *the FPGA computes every 1024-point spectrum of the
+373 kHz stream in 134.5 µs, 2.2× faster than our C FFT on the ARM, and
+shows it on HDMI with no CPU at all; a screen's worth of spectra costs
+Linux about 1 % of the CPU against about 15 % to compute them.*
+
 ## Risks
 
 | Risk | What happens | Guard |
@@ -641,7 +681,7 @@ Made on 2026-12-19 (these were the open questions; each went the recommended way
 | Question | Decision |
 |---|---|
 | Own FFT or FFT II | **Own** radix-2 FFT from small tested blocks. FFT II runs in OpenCore Plus evaluation mode in Quartus Lite (stops an hour after programming unless tethered by JTAG) |
-| ARM opponent in E5 | **FFTW built from source into `out/`** by the Makefile, plus our own C (float, NEON build) |
+| ARM opponent in E5 | ~~FFTW built from source into `out/`~~ dropped 2026-12-20 (a download and a cross build for one number); our own C (float, NEON build) only |
 | Signal source | **None**: E4 and E5 use the FPGA's PATTERN input and the pot until an analog front end (G3) |
 | Spectra in Linux | A **second IIO device**, `ltc2308-fft`, from the same driver |
 | Frame rate to Linux | **About 30 frames/s** by default (`FRAME_DIV`), every frame on request |
