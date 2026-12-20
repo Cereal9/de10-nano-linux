@@ -1,5 +1,54 @@
 # Changelog
 
+## v0.2.0 (2026-12-20)
+
+A working scope: the image boots into it. A signal on `ADC_IN0` shows on
+an HDMI monitor as a waveform over its spectrum, drawn by the FPGA, and
+in a browser on port 8080.
+
+### The scope at boot
+- The image loads the `hw/adc` design at start-up (`de10-overlay@adc`),
+  and `de10-scope.service` writes the screen's labels and runs the web
+  scope.
+- The bitstreams are committed as `hw/<design>/prebuilt/<design>.rbf`
+  with a checksum and the commit they were built from (`make prebuilt`),
+  so the CI-built image has them without Quartus. The image build checks
+  them.
+- `lwpio`, `seqcheck` and `scope-stream` are in `/usr/local/bin`.
+- `board-test.sh` also checks the FFT device, the HDMI monitor (VIC 4),
+  the service and the web page.
+
+### ADC (milestone B)
+- `hw/adc`: an LTC2308 controller in Verilog with a programmable sample
+  rate and an interrupt; the 8 LEDs show the input as a bar.
+- `ltc2308_ctrl`: an IIO driver, `in_voltage0_raw` from Linux.
+
+### Streaming (milestone C)
+- Every sample into a ring buffer in DDR by the FPGA's own DMA write
+  master, up to 373 ksps; none lost in 10-minute runs, checked by
+  sequence number. 4 % of the CPU at 100 ksps.
+- The driver delivers it through the IIO buffer (`/dev/iio:device1`).
+- `scope-stream`: a live waveform in a browser over a WebSocket, 30
+  frames a second, with a trigger and a timebase.
+
+### FFT and filter (milestone E)
+- A 31-tap FIR low-pass and a 1024-point FFT in the FPGA, beside the
+  stream, with a Hann window: 134.5 µs a frame, 2.2× our C FFT on the ARM.
+- Spectra to Linux by a second DMA ring, as a second IIO device
+  (`ltc2308-fft`, with a `fir` switch); the web page shows them.
+
+### HDMI display (milestone F)
+- The ADV7513 set up from Linux (`adv7513-scope` driver), with a fix to
+  mainline `i2c-altera` (repeated START between messages).
+- 1280×720 at 60 Hz: the waveform over a grid in the top half, the
+  spectrum in dB in the bottom half, and a text layer Linux writes
+  (`lwpio text`), all drawn by the FPGA with no Linux in the path.
+
+### Verification
+- `make sim`: 46 Icarus Verilog testbenches, each block against a
+  reference model; `make hdl-lint` with Verilator. Every block's tests
+  were checked with deliberate mutations of its RTL.
+
 ## v0.1.0 (2026-12-12)
 
 First public version: a platform others can build on.

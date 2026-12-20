@@ -31,8 +31,8 @@ facts it relies on to the board tests and the numbers.
 
 ### Getting started
 
-- [Getting started](docs/getting-started.md): new board to SSH login,
-  step by step
+- [Getting started](docs/getting-started.md): new board to the live
+  scope on a monitor and in a browser, step by step
 - [Background](docs/background.md): SoCs, boot stages, device trees,
   FPGA terms, in plain words
 
@@ -92,6 +92,13 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 - [FFT and filter blocks](hw/ip/fft/README.md): the blocks and their
   testbenches, checked bit for bit against `sw/fftref`
 
+### Milestone D: release v0.2.0
+
+- [Milestone D](docs/milestone-d.md): the image boots straight into the
+  scope: the `hw/adc` design and its bitstream, the drivers, the tools
+  and a service for the labels and the web scope; the board test covers
+  them. [Changelog](CHANGELOG.md#v020-2026-12-20)
+
 ### Appendix
 
 - [Roadmap](docs/roadmap.md): milestones A–H toward the scope, with a
@@ -129,9 +136,9 @@ everything here has been run on the board.
 
 ## Quick start
 
-[getting-started.md](docs/getting-started.md) goes from a new board to an
-SSH login, step by step: hardware, downloading or building the image,
-flashing, first boot. The short version, on an x86_64 Debian or Ubuntu
+[getting-started.md](docs/getting-started.md) goes from a new board to the
+live scope, step by step: hardware, downloading or building the image,
+flashing, first boot, wiring a pot and plugging in a monitor. The short version, on an x86_64 Debian or Ubuntu
 host:
 
 ```
@@ -140,7 +147,8 @@ bsp/scripts/flash.sh /dev/sdX           # your card reader's device
 ```
 
 Log in on the UART (115200 8N1, mini-USB J4) or over SSH as `de10`,
-password `de10nano`, changed at first login. FPGA designs:
+password `de10nano`, changed at first login. The scope is on the HDMI
+monitor and at `http://<board>:8080/`. FPGA designs:
 [fpga.md](docs/fpga.md). The ADC and pot: [milestone B](docs/milestone-b.md#on-the-board-wiring-and-tests).
 
 ## What's inside
@@ -162,8 +170,8 @@ Exact pins, including commits and the Debian snapshot date, are in
 Everything here has been run on a rev E board.
 `bsp/scripts/board-test.sh <board-ip>` checks a running board over SSH,
 read-only: kernel, memory, services, packages against the lockfile, the
-FPGA and, with `hw/adc` applied, the ADC
-([building.md](docs/building.md#board-self-test)).
+FPGA and, with `hw/adc` applied, the ADC, the FFT, the HDMI monitor and
+the web scope ([building.md](docs/building.md#board-self-test)).
 
 ## Layout
 
@@ -177,8 +185,10 @@ bsp/rootfs/       package list and lockfile, setup script, files copied
                   into the image
 bsp/scripts/      build, release, flash and board-test scripts
 hw/base/          FPGA base design (LEDs, switches, buttons) and its overlay
-hw/adc/           FPGA design: ADC controller, DMA stream, HDMI scope screen,
-                  and its overlay
+hw/adc/           FPGA design: ADC controller, DMA stream, FFT, HDMI scope
+                  screen, and its overlay
+hw/*/prebuilt/    each design's bitstream, built and checked here (CI has
+                  no Quartus)
 hw/ip/            Verilog blocks shared by the designs, with testbenches
 hw/sim/           simulation helpers
 drivers/          out-of-tree kernel drivers (ltc2308, adv7513)

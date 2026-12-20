@@ -97,6 +97,13 @@ hash goes into the image.
 | `clean` | removes `out/` except the download cache; keeps `src/` | |
 | `distclean` | removes `out/` and `src/` | |
 
+Every image also gets each design's committed bitstream,
+`hw/<design>/prebuilt/<design>.rbf` (checked against its `.sha256`), in
+`/usr/lib/firmware/`, and the board tools from `make sw` in
+`/usr/local/bin/`. To refresh a bitstream after changing a design: commit
+the change, `make fpga FPGA_DESIGN=<design>`, then `make prebuilt
+FPGA_DESIGN=<design>` and commit the three files it writes.
+
 User, password, hostname, `authorized_keys`, and `RBF` are applied at the
 image stage on a copy of the rootfs. Changing them doesn't rebuild the rootfs.
 
@@ -142,7 +149,9 @@ Checks a running board over SSH and prints PASS, WARN or FAIL per item:
 kernel version against `versions.conf`, CPU and memory, systemd state,
 first boot (rootfs resized, host keys, machine-id), clock and NTP, network
 and DNS, apt sources, the installed packages against `packages.lock`, and
-the FPGA (state, bridges, `hw/base` LEDs if the overlay is applied). It's
+the FPGA (state, bridges, `hw/base` LEDs if the overlay is applied), and
+with `hw/adc` the ADC, the FFT device, the HDMI monitor (VIC 4), the
+`de10-scope` service and the web scope on port 8080. It's
 read-only and uses no sudo; with password login it asks for the password
 once. Exit status is non-zero if anything failed.
 
