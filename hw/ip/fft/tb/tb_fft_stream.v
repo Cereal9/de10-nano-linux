@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // tb_fft_stream: fft_regs and fft_stream together, driven through the bus
 // as Linux will (hw/sim/avalon.vh), with sw/fftref's numbers (+outdir):
-//   - ID, CTRL's reset value (0x3), reserved addresses read 0;
+//   - ID, the reset values (CTRL 0x3, STATUS IDLE, FRAME_DIV 12, the ring
+//     registers 0), the reserved address reads 0;
 //   - PATTERN with Hann, then rectangular: eight frames each; after every
 //     frame, FRAMES counts it and CHECK equals fftref's for that ramp
 //     (fft_check.hex: ramp0, 1, 2, 3, ramp0, ...), CYCLES as the core's;
@@ -41,7 +42,11 @@ module tb_fft_stream;
 		.address(av_address), .read(av_read), .write(av_write),
 		.writedata(av_writedata), .readdata(av_readdata),
 		.en(en), .window(window), .pattern(pattern), .fir(fir),
-		.frames(frames), .cycles(cycles), .check(check), .dropped(dropped)
+		.irq(),
+		.frames(frames), .cycles(cycles), .check(check), .dropped(dropped),
+		.bin_valid(bin_valid), .bin(bin), .re(re), .im(im),
+		.m_address(), .m_write(), .m_writedata(), .m_byteenable(),
+		.m_waitrequest(1'b0), .m_writeresponsevalid(1'b0), .m_response(2'b00)
 	);
 
 	fft_stream dut (
@@ -155,12 +160,16 @@ module tb_fft_stream;
 		@(posedge clk);
 
 		bus_read(8'h00, v);
-		`CHECK(v == 32'h4646_0100, $sformatf("ID %h", v))
+		`CHECK(v == 32'h4646_0101, $sformatf("ID %h", v))
 		bus_read(8'h04, v);
 		`CHECK(v == 32'h3, $sformatf("CTRL resets to %h, not 3", v))
-		for (a = 6; a < 16; a = a + 1) begin
+		bus_read(8'h18, v);
+		`CHECK(v == 32'h8, $sformatf("STATUS resets to %h, not IDLE (8)", v))
+		bus_read(8'h1C, v);
+		`CHECK(v == 32'd12, $sformatf("FRAME_DIV resets to %0d, not 12", v))
+		for (a = 8; a < 16; a = a + 1) begin
 			bus_read(a * 4, v);
-			`CHECK(v == 32'h0, $sformatf("reserved 0x%h reads %h", a * 4, v))
+			`CHECK(v == 32'h0, $sformatf("0x%h resets to %h, not 0", a * 4, v))
 		end
 
 		pattern_frames(1, 8);

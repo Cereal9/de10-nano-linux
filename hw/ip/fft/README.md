@@ -37,8 +37,12 @@ simulation directory.
 | 6 | `fft_butterfly` | t = b·W (four multipliers, rounded), then a + t and a − t. Three clocks | — |
 | 7 | `fft_ram_tdp`, `fft_ram_sdp` | True dual-port RAM (the work memories) and simple dual-port RAM (the input banks), in Intel's templates | — |
 | 8 | `fft_core` | The FFT: two input banks, load pass (bit reversal, window), 10 stages ping-ponging between two work RAMs, output pass; FRAMES, CYCLES, DROPPED. 6,725 clocks a frame | 3–7 |
-| 9 | `fft_regs` | Avalon-MM registers at 0xFF200140: ID, CTRL (EN, WINDOW, PATTERN, FIR), FRAMES, CYCLES, CHECK, DROPPED; Platform Designer component `fft_regs_hw.tcl` | — |
-| 10 | `fft_stream` | ADC or PATTERN counter, optional FIR, `fft_core`, and CHECK (sum of re + im over a frame's bins). In `hw/adc`'s top level | 2, 8, 9 |
+| 9 | `fft_framer` | Picks the frames for Linux (one in FRAME_DIV), takes a frame only if all of it fits (else skips it whole and counts it in LOST), and turns each bin into two ring words, re then im, with the frame's number in bits 31:24. A 512 × 56 FIFO (E4) | `sync_fifo` |
+| 10 | `fft_regs` | Avalon-MM registers at 0xFF200140: ID, CTRL (EN, WINDOW, PATTERN, FIR, IRQ_EN, DMA), FRAMES, CYCLES, CHECK, DROPPED; since E4 also STATUS, FRAME_DIV, the ring (DMA_BASE, SIZE, BLOCK, WPTR, RPTR), SENT, LOST, the block interrupt (f2h_irq0[4]) and a DMA write master `m0` to the FPGA-to-HPS bridge. Platform Designer component `fft_regs_hw.tcl` | 9, `dma_writer` |
+| 11 | `fft_stream` | ADC or PATTERN counter, optional FIR, `fft_core`, and CHECK (sum of re + im over a frame's bins). In `hw/adc`'s top level; its bins go back to 10 | 2, 8 |
+
+`sync_fifo` and `dma_writer` are shared with the ADC stream (milestone C)
+and live in `hw/ip/common/rtl/`.
 
 Testbenches (`tb/`):
 
@@ -62,6 +66,19 @@ Testbenches (`tb/`):
   RAM after the load pass and after every stage, and every bin, against
   `fftref`; frames faster than the engine (dropped and counted), a frame
   filling while another is computed, reset mid-stage, the ADC's top rate.
-- `tb_fft_stream.v`: through the bus: ID, CTRL, PATTERN frames with CHECK
-  against `fftref` (both windows, eight frames each), EN clearing
-  everything, the ADC path and the FIR path against `fftref`'s bins.
+- `tb_fft_stream.v`: through the bus: ID, the reset values, PATTERN
+  frames with CHECK against `fftref` (both windows, eight frames each),
+  EN clearing everything, the ADC path and the FIR path against
+  `fftref`'s bins.
+- `tb_fft_framer.v`: made-up frames in at `fft_core`'s pace, a reader at
+  `dma_writer`'s: every word in place (re then im, the frame number of
+  bin 0); FRAME_DIV 1, 3 and 0; a stalled reader (frames skipped whole,
+  LOST, `skip`); frames faster than the reader; `en` falling mid-frame
+  (the frame still whole, the FRAME_DIV count going on); reset.
+- `tb_fft_dma.v`: the E4 path, `fft_stream` and `fft_regs` against a
+  memory model of the bridge and DDR, and a CPU servicing the interrupt
+  like the driver: every PATTERN frame in the ring equal to `fftref`'s
+  (both windows), the frame numbers, FRAME_DIV 3, a CPU that stops
+  reading (nothing unread overwritten, LOST and OVF, every frame after it
+  whole), the ring registers locked while running, a start refused with
+  a write out, EN = 0 stopping the DMA, ERR, and IRQ_EN.
