@@ -269,7 +269,7 @@ $(FPGA_RBF): $(wildcard hw/$(FPGA_DESIGN)/* hw/ip/*/rtl/*.v hw/ip/*/rtl/*.tcl) $
 SW_TOOLS := $(OUT)/sw/lwpio $(OUT)/sw/seqcheck $(OUT)/sw/scope-stream
 
 .PHONY: sw
-sw: $(SW_TOOLS)
+sw: $(SW_TOOLS) $(OUT)/sw/fftref $(OUT)/sw/fftref-neon
 
 # One directory per tool: sw/<name>/<name>.c -> out/sw/<name>
 $(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
@@ -279,6 +279,19 @@ $(SW_TOOLS): $(OUT)/sw/%: sw/$$*/$$*.c
 
 # scope-stream has its web page built in (.incbin of the file below).
 $(OUT)/sw/scope-stream: sw/scope-stream/index.html
+
+# fftref (milestone E1) needs libm, and is built twice for the benchmark:
+# plain -O2, and with the NEON unit allowed to vectorise the float loops
+# (-ffast-math: NEON's float isn't fully IEEE, so GCC only uses it with this).
+$(OUT)/sw/fftref: sw/fftref/fftref.c
+	@mkdir -p $(@D)
+	$(CROSS_COMPILE)gcc -O2 -Wall -Wextra -Werror -static -o $@ $< -lm
+	$(CROSS_COMPILE)strip $@
+
+$(OUT)/sw/fftref-neon: sw/fftref/fftref.c
+	@mkdir -p $(@D)
+	$(CROSS_COMPILE)gcc -O3 -mfpu=neon -ffast-math -Wall -Wextra -Werror -static -o $@ $< -lm
+	$(CROSS_COMPILE)strip $@
 
 # ---------------------------------------------------------------------------
 # SD card image
@@ -336,7 +349,17 @@ HDL_PKGS  := iverilog gtkwave verilator
 deps-hdl:
 	sudo apt-get install -y --no-install-recommends $(HDL_PKGS)
 
-sim:
+# The FFT and FIR testbenches (hw/ip/fft) read their expected values from
+# files fftref writes into $(SIM_BUILD), built for the host first.
+FFTREF_HOST := $(BUILD)/host/fftref
+
+$(FFTREF_HOST): sw/fftref/fftref.c
+	@mkdir -p $(@D)
+	gcc -O2 -Wall -Wextra -Werror -o $@ $< -lm
+
+sim: $(FFTREF_HOST)
+	@mkdir -p $(SIM_BUILD)
+	$(FFTREF_HOST) golden $(SIM_BUILD)
 	$(SCRIPTS)/run-sim.sh $(SIM_BUILD) $(SIM_TBS)
 
 wave:
