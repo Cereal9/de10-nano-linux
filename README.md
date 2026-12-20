@@ -52,7 +52,7 @@ facts it relies on to the board tests and the numbers.
 - [LTC2308 blocks](hw/ip/ltc2308/README.md): the Verilog blocks, their
   testbenches and figures
 
-### Milestone C: streaming by DMA and a live web plot (C0–C6 done)
+### Milestone C: streaming by DMA and a live web plot (done)
 
 - [Milestone C](docs/milestone-c.md): a FIFO, then a DMA write master
   that puts every sample into a ring buffer in DDR, the DMA driver, the
@@ -66,7 +66,6 @@ Numbers so far, on the board, ADC_IN0 at 100 ksps
 | Samples lost | 0 of 60 000 270 in 10 minutes by DMA, checked by sequence number |
 | CPU, FIFO path / DMA | 4.4% / 4.0% at 100 ksps; 17.1% / 14.9% at 373 ksps (whole board) |
 | Browser | 30 frames/s, 0 lost; `scope-stream` 6–8% of one core at any timebase |
-| Knob-to-screen delay | still to measure |
 
 ### Milestone F: HDMI display (done)
 

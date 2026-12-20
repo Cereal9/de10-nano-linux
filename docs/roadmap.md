@@ -36,10 +36,10 @@ and the kernel source, before any code.
 |---|---|---|---|
 | A | Platform | Reproducible Linux image and an FPGA base design loaded from Linux | Done, v0.1.0 |
 | B | Custom peripheral | Read the pot from Linux through your own Verilog block and kernel driver | Done 2026-12-14 (not yet released: that's D) |
-| C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | In progress: C1–C6 done 2026-12-19, knob-to-screen delay to measure ([milestone-c.md](milestone-c.md)) |
+| C | Streaming | Continuous samples into memory by DMA, shown as a live web plot | Done 2026-12-20: every sample to memory by DMA with none lost, a live plot in the browser at 30 frames/s; the knob-to-screen video dropped ([milestone-c.md](milestone-c.md)) |
 | E | Accelerator | FFT and filter in the FPGA on the live stream; spectrum view; benchmark against the ARM | Done 2026-12-20: the FFT runs in the FPGA at 134.5 µs a frame (2.2× our C FFT on the ARM), its spectra reach Linux by DMA and the web page, nothing lost; a screen's worth costs about 1 % of the CPU against 15 % on the ARM ([milestone-e.md](milestone-e.md)) |
 | F | HDMI display | The FPGA draws the waveform and spectrum on a monitor | Done 2026-12-20: the live waveform and its spectrum with text on a monitor at 1280×720, drawn by the FPGA alone ([milestone-f.md](milestone-f.md)) |
-| D | Release v0.2.0 | The scope so far as a documented release: web plot, FPGA spectrum and HDMI screen | After E and F |
+| D | Release v0.2.0 | The scope so far as a documented release: web plot, FPGA spectrum and HDMI screen | Next |
 | G | Product v1.0 | Everything together: trigger, controls, analog front end, polish, release | Not started |
 | H | Camera (after v1.0) | A second front end: camera frames through the same DMA, driver and HDMI path | Later |
 

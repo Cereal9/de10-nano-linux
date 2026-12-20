@@ -1,9 +1,11 @@
 # Milestone C plan: streaming by DMA and a live web plot
 
-**Status: in progress.** C0 to C5 are done ([C1 results](#c1-results),
+**Status: done 2026-12-20.** C0 to C5 are done ([C1 results](#c1-results),
 [C2 results](#c2-results), [C3 progress](#c3-progress),
 [C4 results](#c4-results)), and so is C6: the pot moves the trace live
-in a browser. Left: the knob-to-screen delay (C7) and the README.
+in a browser; C7's numbers are in ([C7 results](#c7-results)). The
+knob-to-screen video was dropped on 2026-12-20: not needed for the scope
+to work.
 
 Goal: every sample from `ADC_IN0` reaches Linux at **≥ 100 ksps with
 none dropped**, the FPGA writes the samples into memory itself (DMA),
@@ -53,7 +55,7 @@ is never losing a sample, and proving it, not the bandwidth.
 | C4 | DMA driver | 2026-12-19 | 10 minutes from the pot at 100 kHz, 60 000 270 samples, 0 lost, 0 OVF; `rmmod` and overlay removal mid-stream clean ([C4 results](#c4-results)) |
 | C5 | Streamer | 2026-12-19 | On the board: 30 frames/s to a browser at 100 ksps, 0 lost, 4.5% CPU ([how it's built](#how-c5-and-c6-are-built)) |
 | C6 | Web page | 2026-12-19 | The pot moves the trace live, 0 lost (no function generator at hand for the sine) |
-| C7 | Measure | | CPU, FIFO against DMA: done ([C7 results](#c7-results)); knob-to-screen delay to film |
+| C7 | Measure | 2026-12-20 | CPU, FIFO against DMA: done ([C7 results](#c7-results)); the knob-to-screen video dropped |
 
 ## Facts this plan relies on
 
@@ -546,7 +548,10 @@ What is left, about 6% of a core at any timebase, is taking the samples
 in: the `read()` calls that copy them out of the kernel buffer and the
 SEQ check. The frames themselves now cost about 1%.
 
-Knob-to-screen delay: still to film.
+Knob-to-screen delay: not filmed (dropped 2026-12-20). From the parts it
+should be about one sweep plus one 16.7 ms refresh on the HDMI monitor
+(F), and one 33 ms web frame plus the network and the browser on the
+page; neither was measured.
 
 ## C1 results
 
