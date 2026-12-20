@@ -113,6 +113,9 @@ module de10_nano_adc (
 	wire        txt_we, txt_en;		// text layer (F5)
 	wire [11:0] txt_waddr, txt_raddr;
 	wire [9:0]  txt_wdata, txt_rdata;
+	wire        fft_en, fft_window, fft_pattern, fft_fir;	// FFT (E3)
+	wire [31:0] fft_frames, fft_check, fft_dropped;
+	wire [15:0] fft_cycles;
 	wire        hdmi_int = int_sync[1];
 
 	soc_system u0 (
@@ -146,6 +149,16 @@ module de10_nano_adc (
 		.text_buf_waddr     (txt_waddr),
 		.text_buf_wdata     (txt_wdata),
 		.text_enable        (txt_en),
+
+		// FFT registers (milestone E3): control out, status in
+		.fft_en             (fft_en),
+		.fft_window         (fft_window),
+		.fft_pattern        (fft_pattern),
+		.fft_fir            (fft_fir),
+		.fft_frames         (fft_frames),
+		.fft_cycles         (fft_cycles),
+		.fft_check          (fft_check),
+		.fft_dropped        (fft_dropped),
 
 		.memory_mem_a       (HPS_DDR3_ADDR),
 		.memory_mem_ba      (HPS_DDR3_BA),
@@ -328,6 +341,32 @@ module de10_nano_adc (
 		.de       (scope_de),
 		.hsync    (scope_hs),
 		.vsync    (scope_vs)
+	);
+
+	// --- FFT (milestone E3) -------------------------------------------------
+
+	// 1024-point FFT on the same samples as the scope, controlled and
+	// watched through fft_regs (0xFF200140). The bins aren't used yet:
+	// E4 sends them to memory by DMA, F4 draws them.
+	fft_stream u_fft (
+		.clk       (clk),
+		.rst_n     (rst_n),
+		.en        (fft_en),
+		.window    (fft_window),
+		.pattern   (fft_pattern),
+		.fir       (fft_fir),
+		.valid     (valid),
+		.sample    (sample),
+		.frames    (fft_frames),
+		.cycles    (fft_cycles),
+		.check     (fft_check),
+		.dropped   (fft_dropped),
+		/* verilator lint_off PINCONNECTEMPTY */
+		.bin_valid (),
+		.bin       (),
+		.re        (),
+		.im        ()
+		/* verilator lint_on PINCONNECTEMPTY */
 	);
 
 	// --- Text layer (milestone F5) ----------------------------------------

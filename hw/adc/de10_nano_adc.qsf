@@ -29,6 +29,17 @@ set_global_assignment -name VERILOG_FILE ip/video/rtl/scope_render.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/font_rom.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/text_buf.v
 set_global_assignment -name VERILOG_FILE ip/video/rtl/text_render.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fir_coef_rom.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fir_lowpass.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_addr_gen.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_twiddle_rom.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_hann_rom.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_window.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_butterfly.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_ram_tdp.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_ram_sdp.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_core.v
+set_global_assignment -name VERILOG_FILE ip/fft/rtl/fft_stream.v
 set_global_assignment -name QIP_FILE soc_system/synthesis/soc_system.qip
 set_global_assignment -name SDC_FILE de10_nano_adc.sdc
 

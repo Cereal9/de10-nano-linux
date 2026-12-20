@@ -21,6 +21,13 @@
 //   lwpio text <row> <col> <colour> <string>
 //                       write a string from that cell on (colour 0-7: white,
 //                       yellow, cyan, green, magenta, red, light blue, grey)
+//   lwpio fft           hw/adc only: the FFT's registers (ID, CTRL, FRAMES,
+//                       CYCLES, CHECK, DROPPED)
+//   lwpio fft ctrl <n>  write CTRL ([0] EN, [1] WINDOW, [2] PATTERN, [3] FIR)
+//   lwpio fft pattern hann|rect
+//                       restart the FFT on its PATTERN input and print
+//                       CHECK for the next 8 frames, with which ramp each
+//                       is (compare with `fftref pattern-check`)
 //
 // `lwpio adc` is for bring-up before the kernel driver exists (milestone B
 // step 5). Don't run it while the ltc2308 driver is bound: both would
@@ -37,6 +44,9 @@
 //   0xFF200040 ID, +0x04 CTRL, +0x08 STATUS, +0x0C DIV, +0x10 DATA0
 // and the text layer over the HDMI screen (hw/ip/video/rtl/text_regs.v):
 //   0xFF200100 ID, +0x04 CTRL, +0x08 GEOM, +0x0C ADDR, +0x10 DATA
+// and the FFT (hw/ip/fft/rtl/fft_regs.v):
+//   0xFF200140 ID, +0x04 CTRL, +0x08 FRAMES, +0x0C CYCLES, +0x10 CHECK,
+//   +0x14 DROPPED
 
 #include <errno.h>
 #include <fcntl.h>
@@ -135,11 +145,25 @@ static int check_ready(void)
 #define TXT_DATA       (TXT_OFF + 0x10u)	// [6:0] char, [10:8] colour; ADDR += 1
 #define TXT_ID_MAGIC   0x5458u			// "TX", ID[31:16]
 
+// FFT registers, offsets from LW_BRIDGE_BASE
+#define FFT_OFF        0x140u
+#define FFT_ID         (FFT_OFF + 0x00u)
+#define FFT_CTRL       (FFT_OFF + 0x04u)	// [0] EN [1] WINDOW [2] PATTERN [3] FIR
+#define FFT_FRAMES     (FFT_OFF + 0x08u)
+#define FFT_CYCLES     (FFT_OFF + 0x0Cu)	// [15:0] clocks of 50 MHz a frame
+#define FFT_CHECK      (FFT_OFF + 0x10u)	// sum of re + im over the bins
+#define FFT_DROPPED    (FFT_OFF + 0x14u)
+#define FFT_ID_MAGIC   0x4646u			// "FF", ID[31:16]
+#define FFT_EN         0x1u
+#define FFT_WINDOW     0x2u
+#define FFT_PATTERN    0x4u
+
 static void usage(void)
 {
 	fprintf(stderr,
 		"usage: lwpio led [0-255] | sw | key | watch | msel | adc [div <n>]\n"
-		"       lwpio text [on | off | clear | <row> <col> <colour 0-7> <string>]\n");
+		"       lwpio text [on | off | clear | <row> <col> <colour 0-7> <string>]\n"
+		"       lwpio fft [ctrl <n> | pattern hann|rect]\n");
 	exit(2);
 }
 
@@ -297,6 +321,70 @@ static int text(volatile uint32_t *base, int argc, char **argv)
 	return 0;
 }
 
+// hw/adc: the FFT's registers (milestone E3).
+static int fft(volatile uint32_t *base, int argc, char **argv)
+{
+	volatile uint32_t *r = base;
+	uint32_t id = r[FFT_ID / 4];
+
+	if ((id >> 16) != FFT_ID_MAGIC) {
+		fprintf(stderr, "lwpio: no FFT at 0x%08x (ID 0x%08x): is hw/adc with E3 loaded?\n",
+			LW_BRIDGE_BASE + FFT_ID, id);
+		return 1;
+	}
+	if (argc == 2) {
+		uint32_t ctrl = r[FFT_CTRL / 4], cyc = r[FFT_CYCLES / 4] & 0xffffu;
+
+		printf("fft: ID 0x%08x (version %u.%u), CTRL 0x%x (%s, %s, %s%s)\n",
+		       id, (id >> 8) & 0xffu, id & 0xffu, ctrl,
+		       (ctrl & 1u) ? "on" : "off", (ctrl & 2u) ? "Hann" : "rectangular",
+		       (ctrl & 4u) ? "PATTERN" : "ADC", (ctrl & 8u) ? ", FIR" : "");
+		printf("     FRAMES %u, CYCLES %u (%.1f us a frame), CHECK 0x%08x, DROPPED %u\n",
+		       r[FFT_FRAMES / 4], cyc, cyc / 50.0, r[FFT_CHECK / 4], r[FFT_DROPPED / 4]);
+		return 0;
+	}
+	if (argc == 4 && strcmp(argv[2], "ctrl") == 0) {
+		char *end;
+		unsigned long v = strtoul(argv[3], &end, 0);
+
+		if (*end != '\0' || v > 0xfu)
+			usage();
+		r[FFT_CTRL / 4] = (uint32_t)v;
+		return 0;
+	}
+	if (argc == 4 && strcmp(argv[2], "pattern") == 0) {
+		int hann = strcmp(argv[3], "hann") == 0;
+		uint32_t last = 0;
+
+		if (!hann && strcmp(argv[3], "rect") != 0)
+			usage();
+		r[FFT_CTRL / 4] = 0;				// EN = 0: clear
+		r[FFT_CTRL / 4] = FFT_EN | FFT_PATTERN | (hann ? FFT_WINDOW : 0);
+		// A frame is 1024 samples: 102 ms at the ADC's reset rate. Read
+		// FRAMES and CHECK twice over, so a frame ending in between
+		// doesn't pair a count with the wrong CHECK.
+		for (int tries = 0; last < 8 && tries < 4000; tries++) {
+			uint32_t f1 = r[FFT_FRAMES / 4];
+			uint32_t c = r[FFT_CHECK / 4];
+			uint32_t f2 = r[FFT_FRAMES / 4];
+
+			if (f1 == f2 && f1 != last && f1 > 0) {
+				printf("%s %u 0x%08x (frame %u)\n", hann ? "hann" : "rect",
+				       (f1 - 1) % 4, c, f1);
+				last = f1;
+			}
+			usleep(1000);
+		}
+		if (last < 8) {
+			fprintf(stderr, "lwpio: only %u frames in 4 s (is the ADC sampling?)\n", last);
+			return 1;
+		}
+		return 0;
+	}
+	usage();
+	return 2;
+}
+
 int main(int argc, char **argv)
 {
 	volatile uint32_t *base;
@@ -331,6 +419,11 @@ int main(int argc, char **argv)
 		printf("key 0x%x\n", ~*key & 0x3u);
 	} else if (strcmp(argv[1], "adc") == 0) {
 		int ret = adc(base, argc, argv);
+
+		munmap((void *)base, LW_SPAN);
+		return ret;
+	} else if (strcmp(argv[1], "fft") == 0) {
+		int ret = fft(base, argc, argv);
 
 		munmap((void *)base, LW_SPAN);
 		return ret;

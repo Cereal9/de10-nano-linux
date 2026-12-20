@@ -27,6 +27,9 @@
 #   0xFF200100  hdmi_text text layer registers (64 bytes),
 #                         hw/ip/video/rtl/text_regs.v: Linux writes the
 #                         characters drawn over the scope screen (F5)
+#   0xFF200140  fft_regs  FFT registers (64 bytes), hw/ip/fft/rtl/fft_regs.v:
+#                         on/off, window, PATTERN, FIR; frames, compute
+#                         time and a check sum (milestone E3)
 #
 # adc_regs is at 0x40, not 0x30: Platform Designer wants a slave's base
 # aligned to its span (64 bytes).
@@ -143,6 +146,10 @@ add_instance hdmi_text text_regs
 set_instance_parameter_value hdmi_text COLS 80
 set_instance_parameter_value hdmi_text ROWS 30
 
+# --- FFT registers (custom component: fft_regs_hw.tcl, milestone E3) -----------
+# The FFT itself (fft_stream) is in the top level, beside the samples.
+add_instance fft_regs fft_regs
+
 # --- ADC registers (custom component: ltc2308_regs_hw.tcl) ---------------------
 add_instance adc_regs ltc2308_regs
 set_instance_parameter_value adc_regs MIN_DIV 134
@@ -153,10 +160,10 @@ add_instance adc_stream adc_stream
 set_instance_parameter_value adc_stream AW 10
 
 # --- Clocks and resets ---------------------------------------------------------
-foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock hdmi_int_pio.clk hdmi_i2c.clock hdmi_text.clock} {
+foreach m {hps_0.h2f_lw_axi_clock hps_0.f2h_axi_clock led_pio.clk sw_pio.clk key_pio.clk adc_regs.clock adc_stream.clock hdmi_int_pio.clk hdmi_i2c.clock hdmi_text.clock fft_regs.clock} {
 	add_connection clk_0.clk $m
 }
-foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset hdmi_int_pio.reset hdmi_i2c.reset_sink hdmi_text.reset} {
+foreach r {led_pio.reset sw_pio.reset key_pio.reset adc_regs.reset adc_stream.reset hdmi_int_pio.reset hdmi_i2c.reset_sink hdmi_text.reset fft_regs.reset} {
 	add_connection clk_0.clk_reset $r
 	add_connection hps_0.h2f_reset $r
 }
@@ -174,6 +181,7 @@ map adc_regs.s0 0x0040
 map adc_stream.s0 0x0080
 map hdmi_i2c.csr 0x00C0
 map hdmi_text.s0 0x0100
+map fft_regs.s0 0x0140
 
 # --- DMA: adc_stream.m0 -> FPGA-to-HPS bridge, whole address space ----------------
 add_connection adc_stream.m0 hps_0.f2h_axi_slave
@@ -202,5 +210,6 @@ set_interface_property stream EXPORT_OF adc_stream.stream
 set_interface_property hdmi_int EXPORT_OF hdmi_int_pio.external_connection
 set_interface_property hdmi_i2c EXPORT_OF hdmi_i2c.i2c_serial
 set_interface_property text EXPORT_OF hdmi_text.text
+set_interface_property fft EXPORT_OF fft_regs.fft
 
 save_system soc_system.qsys

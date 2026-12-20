@@ -165,6 +165,7 @@ DE10-Nano GHRD `.qsf`.
 | `0xFF2000C0` | `hdmi_i2c`, Intel's `altera_avalon_i2c` | I2C to the ADV7513 HDMI transmitter, 100 kHz |
 | GIC SPI 42 | `f2h_irq0[2]` | `hdmi_i2c` interrupt |
 | `0xFF200100` | `hdmi_text` (`hw/ip/video/rtl/text_regs.v`), 16 registers | the text layer: ID, CTRL, GEOM, ADDR, DATA; map in [milestone-f.md](milestone-f.md#f5-text-layer); `lwpio text` writes it |
+| `0xFF200140` | `fft_regs` (`hw/ip/fft/rtl/fft_regs.v`), 16 registers | the FFT: ID, CTRL, FRAMES, CYCLES, CHECK, DROPPED; map in [milestone-e.md](milestone-e.md); `lwpio fft` reads it |
 
 Outside Platform Designer, in the top level: `ltc2308_ctrl` drives the ADC
 pins, takes its run bit and sample period from `adc_regs`, and hands each
@@ -289,6 +290,8 @@ sudo ./lwpio adc div 50000                     # hw/adc: sample at 1 kHz
 sudo ./lwpio text                              # hw/adc: text layer ID and size
 sudo ./lwpio text 0 1 1 "DE10-Nano scope"      # row 0, column 1, yellow, on HDMI
 sudo ./lwpio text clear                        # blank the text layer
+sudo ./lwpio fft                               # hw/adc: FFT status, compute time
+sudo ./lwpio fft pattern hann                  # FFT on its test ramp: CHECK per frame
 ```
 
 `lwpio` refuses to run unless the FPGA is configured and the lightweight
