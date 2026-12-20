@@ -7,7 +7,9 @@
 # Each TB is hw/ip/<ip>/tb/tb_<name>.v. It is compiled with every file in
 # hw/ip/<ip>/rtl/ and hw/ip/common/rtl/ (shared building blocks), the other
 # (non-tb_*) files in its tb/ directory, such as chip models, plus hw/sim/ on
-# the include path. The top module is the file's
+# the include path, and its own tb/ directory too (so a testbench such as
+# tb_scope_render_720.v can include tb_scope_render.v and run it with other
+# parameters). The top module is the file's
 # name. A testbench passes if it prints a line "PASS" and no line starting
 # with "FAIL" (see hw/sim/sim.vh). Output per testbench, in BUILD_DIR:
 # <name>.vvp, <name>.log and <name>.vcd (the waveform, for `make wave`).
@@ -41,7 +43,7 @@ for tb in "$@"; do
 	shopt -u nullglob
 
 	log=$build/$name.log
-	if ! iverilog -g2012 -Wall -I "$top/hw/sim" -s "$name" -o "$build/$name.vvp" "${srcs[@]}" \
+	if ! iverilog -g2012 -Wall -I "$top/hw/sim" -I "$tbdir" -s "$name" -o "$build/$name.vvp" "${srcs[@]}" \
 		>"$log" 2>&1; then
 		cat "$log" >&2
 		echo "FAIL  $name (compile)"

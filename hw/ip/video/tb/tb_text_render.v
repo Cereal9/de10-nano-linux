@@ -23,13 +23,24 @@
 //
 // The waveform dump stops after 1.5 ms (the first lines); the run is
 // about four frames.
+//
+// The size is parameters: this file runs 640x480 (80 x 30 cells);
+// tb_text_render_720 includes it and runs hw/adc's case since F6, 1280x720
+// with 160 x 45 cells and 13-bit cell addresses.
 `timescale 1ns / 1ps
 `default_nettype none
 
-module tb_text_render;
+module tb_text_render #(
+	parameter integer HA = 640, VA = 480,
+	parameter integer AW = 12,		// cell address width
+	parameter integer H_FP = 16, H_SYNC = 96, H_BP = 48,
+	parameter integer V_FP = 10, V_SYNC = 2, V_BP = 33,
+	parameter [0:0]   SPOS = 1'b0
+);
 	`include "sim.vh"
 
-	localparam integer HA = 640, VA = 480, CELLS = 2400;
+	localparam integer COLS = HA / 8, CELLS = COLS * (VA / 16);
+	localparam integer HT = HA + H_FP + H_SYNC + H_BP;
 
 	reg pclk = 1'b0, wclk = 1'b0;
 	reg rst_n = 1'b0;
@@ -40,7 +51,11 @@ module tb_text_render;
 	// --- video_timing --------------------------------------------------------
 	wire [11:0] x, y;
 	wire        de_t, hs_t, vs_t, fs;
-	video_timing u_t (
+	video_timing #(
+		.H_ACTIVE(HA), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
+		.V_ACTIVE(VA), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP),
+		.HS_POS(SPOS), .VS_POS(SPOS)
+	) u_t (
 		.clk(pclk), .rst_n(rst_n), .x(x), .y(y), .de(de_t),
 		.hsync(hs_t), .vsync(vs_t), .frame_start(fs)
 	);
@@ -48,11 +63,12 @@ module tb_text_render;
 	// --- Delay line: what each stage should be working on ----------------------
 	reg [11:0] sx [1:4];
 	reg [11:0] sy [1:4];
-	reg [4:1]  sde = 4'd0, shs = 4'hF, svs = 4'hF;
+	reg [4:1]  sde = 4'd0, shs = {4{!SPOS}}, svs = {4{!SPOS}};
 	integer d;
 	always @(posedge pclk) begin
 		sx[1] <= x;  sy[1] <= y;
-		sde[1] <= rst_n && de_t;  shs[1] <= rst_n ? hs_t : 1'b1;  svs[1] <= rst_n ? vs_t : 1'b1;
+		// video_timing holds its syncs idle in reset.
+		sde[1] <= rst_n && de_t;  shs[1] <= hs_t;  svs[1] <= vs_t;
 		for (d = 2; d <= 4; d = d + 1) begin
 			sx[d] <= sx[d-1];  sy[d] <= sy[d-1];
 			sde[d] <= sde[d-1];  shs[d] <= shs[d-1];  svs[d] <= svs[d-1];
@@ -67,19 +83,19 @@ module tb_text_render;
 
 	// --- DUT and its buffer ------------------------------------------------------
 	reg         we = 1'b0;
-	reg  [11:0] waddr = 12'd0;
+	reg  [AW-1:0] waddr = {AW{1'b0}};
 	reg  [9:0]  wdata = 10'd0;
-	wire [11:0] buf_addr;
+	wire [AW-1:0] buf_addr;
 	wire [9:0]  buf_data;
 	wire [23:0] rgb;
 	wire        de, hs, vs;
 
-	text_buf u_buf (
+	text_buf #(.AW(AW)) u_buf (
 		.wclk(wclk), .we(we), .waddr(waddr), .wdata(wdata),
 		.rclk(pclk), .raddr(buf_addr), .rdata(buf_data)
 	);
 
-	text_render dut (
+	text_render #(.COLS(COLS), .AW(AW)) dut (
 		.clk(pclk), .rst_n(rst_n), .enable(enable),
 		.x(x), .y(y), .de_in(de_t),
 		.buf_addr(buf_addr), .buf_data(buf_data),
@@ -93,7 +109,7 @@ module tb_text_render;
 	reg  [7:0]  font [0:2047];
 	font_rom u_fm (.clk(pclk), .addr(fm_addr), .data(fm_data));
 
-	reg [9:0] cells [0:4095];
+	reg [9:0] cells [0:(1 << AW) - 1];
 
 	function [23:0] pal(input [2:0] c);
 		case (c)
@@ -113,7 +129,7 @@ module tb_text_render;
 	reg [7:0] mg;
 	function [23:0] want(input [11:0] px, input [11:0] py, input pde);
 		begin
-			mc = cells[(py / 16) * 80 + px / 8];
+			mc = cells[(py / 16) * COLS + px / 8];
 			mg = font[{mc[6:0], py[3:0]}];
 			if (pde && model_en && mg[7 - px[2:0]])
 				want = pal(mc[9:7]);
@@ -156,12 +172,12 @@ module tb_text_render;
 		end
 
 		// Fill the buffer.
-		for (a = 0; a < 4096; a = a + 1)
+		for (a = 0; a < (1 << AW); a = a + 1)
 			cells[a] = 10'h020;
 		for (a = 0; a < CELLS; a = a + 1) begin
 			@(negedge wclk);
 			we = 1'b1;
-			waddr = a[11:0];
+			waddr = a[AW-1:0];
 			wdata = ((a / 7) % 8) * 128 + (a * 5 + 3) % 128;
 			cells[a] = wdata;
 		end
@@ -191,14 +207,25 @@ module tb_text_render;
 		$display("text_render: %0d pixels, %0d ink (disabled)", n_pix, n_ink);
 		`CHECK(errs == 0, "pixels differ from the model");
 		`CHECK(n_blank > 0, "no blanking checked");
+		`CHECK(rst_clks > 100 && rst_errs == 0, "syncs not idle (or DE not 0) in reset");
 		sim_finish;
 	end
+
+	// In reset (held through the font read-out and the fill) the syncs
+	// must sit at their idle level, whatever the mode's polarity.
+	integer rst_clks = 0, rst_errs = 0;
+	always @(posedge pclk)
+		if (!rst_n) begin
+			rst_clks = rst_clks + 1;
+			if (rst_clks > 5 && (hs !== !SPOS || vs !== !SPOS || de !== 1'b0))
+				rst_errs = rst_errs + 1;
+		end
 
 	// Waveform: the font read-out, the fill and the first lines only.
 	initial #1_500_000 $dumpoff;
 
 	initial begin
-		#100_000_000;
+		#(1_000_000.0 + 6.0 * HT * (VA + V_FP + V_SYNC + V_BP) * 40.0);	// six frames
 		$display("FAIL: timeout");
 		$finish;
 	end

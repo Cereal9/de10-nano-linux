@@ -22,7 +22,7 @@
 package require -exact qsys 16.1
 
 set_module_property NAME text_regs
-set_module_property VERSION 1.0
+set_module_property VERSION 1.1
 set_module_property DISPLAY_NAME "Text layer registers"
 set_module_property DESCRIPTION "Character buffer write port for the de10-nano-linux HDMI text layer"
 set_module_property GROUP "de10-nano-linux"
@@ -69,6 +69,6 @@ add_interface_port s0 readdata  readdata  Output 32
 add_interface text conduit end
 set_interface_property text associatedClock clock
 add_interface_port text buf_we    buf_we    Output 1
-add_interface_port text buf_waddr buf_waddr Output 12
+add_interface_port text buf_waddr buf_waddr Output 13
 add_interface_port text buf_wdata buf_wdata Output 10
 add_interface_port text enable    enable    Output 1

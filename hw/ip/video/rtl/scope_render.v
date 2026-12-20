@@ -87,14 +87,21 @@ module scope_render #(
 	reg [YW-1:0] top2, bot2;		// this column: rows of max, min
 	reg [YW-1:0] ptop, pbot;		// the previous column's
 
+	// The syncs are not reset: they follow video_timing's, which hold
+	// their idle level in reset, so either polarity comes out right
+	// (640x480's syncs are negative, 1280x720's positive).
 	always @(posedge clk) begin
 		if (!rst_n) begin
-			de1 <= 1'b0;  hs1 <= 1'b1;  vs1 <= 1'b1;
-			de2 <= 1'b0;  hs2 <= 1'b1;  vs2 <= 1'b1;
+			de1 <= 1'b0;
+			de2 <= 1'b0;
 		end else begin
-			de1 <= de_in;  hs1 <= hsync_in;  vs1 <= vsync_in;
-			de2 <= de1;    hs2 <= hs1;       vs2 <= vs1;
+			de1 <= de_in;
+			de2 <= de1;
 		end
+		hs1  <= hsync_in;
+		vs1  <= vsync_in;
+		hs2  <= hs1;
+		vs2  <= vs1;
 		x1   <= x;
 		y1   <= y;
 		x2   <= x1;
@@ -130,15 +137,13 @@ module scope_render #(
 	wire dotted = (on_vdiv && y2[1:0] == 2'd0) || (on_hdiv && x2[1:0] == 2'd0);
 
 	always @(posedge clk) begin
+		hsync <= hs2;
+		vsync <= vs2;
 		if (!rst_n) begin
 			rgb   <= C_BLACK;
 			de    <= 1'b0;
-			hsync <= 1'b1;
-			vsync <= 1'b1;
 		end else begin
 			de    <= de2;
-			hsync <= hs2;
-			vsync <= vs2;
 			if (!de2)
 				rgb <= C_BLACK;
 			else if (trace)

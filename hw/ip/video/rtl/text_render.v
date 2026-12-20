@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: GPL-2.0-only
 // text_render: draws the text layer over the scope screen (milestone F5).
 //
-// The screen is a grid of 80 x 30 character cells, 8 x 16 pixels each.
+// The screen is a grid of COLS x rows character cells, 8 x 16 pixels each
+// (80 x 30 at 640 x 480; 160 x 45 at 1280 x 720, hw/adc since F6).
 // For pixel (x, y) the cell is column x / 8, row y / 16, read from
 // text_buf; its glyph row y % 16 comes from font_rom; and bit 7 - x % 8 of
 // that row says whether the pixel is ink. Ink takes the cell's colour; the
@@ -20,7 +21,7 @@
 //
 // Pipeline, one pixel a clock:
 //
-//   stage 0  video_timing's x, y, DE; buf_addr = (y / 16) * 80 + x / 8
+//   stage 0  video_timing's x, y, DE; buf_addr = (y / 16) * COLS + x / 8
 //   stage 1  text_buf's registered read: buf_data is the cell;
 //            font_addr = {char, y % 16}
 //   stage 2  font_rom's registered read: font_data is the glyph row;
@@ -42,7 +43,7 @@
 // it to the pixel clock. A change shows within a frame.
 //
 // Hardware: the cell address is two adders (y / 16 * 80 = row * 64 +
-// row * 16), then the two memories' read ports, an 8-to-1 multiplexer
+// row * 16; * 160 = row * 128 + row * 32), then the two memories' read ports, an 8-to-1 multiplexer
 // for the pixel, an 8-entry colour table, a 2-to-1 multiplexer for the
 // mix and four ranks of flip-flops. font_rom is inside; text_buf is
 // outside (its write port is on the bus clock).
@@ -146,17 +147,17 @@ module text_render #(
 	end
 
 	// --- Stage 4: mix with the scope picture -------------------------------
+	// The syncs are not reset: they follow the background's, at their
+	// idle level during reset whatever the mode's polarity.
 	always @(posedge clk) begin
+		hsync <= bg_hsync;
+		vsync <= bg_vsync;
 		if (!rst_n) begin
 			rgb   <= 24'h000000;
 			de    <= 1'b0;
-			hsync <= 1'b1;
-			vsync <= 1'b1;
 		end else begin
 			rgb   <= ink3 ? ink_rgb3 : bg_rgb;
 			de    <= bg_de;
-			hsync <= bg_hsync;
-			vsync <= bg_vsync;
 		end
 	end
 endmodule

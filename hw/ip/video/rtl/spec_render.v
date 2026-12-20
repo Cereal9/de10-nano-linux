@@ -3,7 +3,7 @@
 // by pixel, from video_timing's coordinates and the levels in a
 // scope_frame_buf of 512 bins (milestone F4).
 //
-// The bottom half, 640 x 480 by default:
+// The bottom half of the screen. With the defaults (640 x 480):
 //
 //   rows   0 ... 239   not ours: scope_render's waveform (lower = 0)
 //   rows 240 ... 479   the spectrum (lower = 1)
@@ -15,15 +15,21 @@
 //   from the text  |                                     |
 //   layer)         |                                     |
 //
-// Vertically 0 dB at the plot's top row and -120 dB at its bottom, 2 rows
-// a dB, 6 divisions of 20 dB (40 rows). 0 dB is a full-scale sine with
-// the Hann window: |X| = 2048 * 512 * 0.5 = 2^19, level 19 * 8 = 152. A
-// level is 0.75 dB, so 1.5 rows (12 rows an octave of |X|):
+// hw/adc at 1280 x 720 (F6) sets Y0 360, ROWS 360, X0 128 and CS 1: each
+// bin is 2 columns wide (2^CS columns a bin), so the plot is 1024 columns,
+// x 128 to 1151, with divisions every 128 columns.
+//
+// Vertically 0 dB at the plot's top row and -120 dB at its bottom, ROWS /
+// 120 rows a dB, 6 divisions of 20 dB (ROWS / 6 rows). 0 dB is a
+// full-scale sine with the Hann window: |X| = 2048 * 512 * 0.5 = 2^19,
+// level 19 * 8 = 152. A level is 0.75 dB; RQ is the rows a level in
+// quarters (6 for 1.5 rows at 240 rows, 9 for 2.25 at 360):
 //
 //   row = 0                              for level >= 152 (0 dB or more)
-//   row = d + d / 2, d = 152 - level     otherwise (d / 2 rounded down)
+//   row = (d * RQ) / 4, d = 152 - level  otherwise (rounded down)
 //
-// Level 0 (|X| <= 1, -114 dB) is row 228; rows 229 to 239 stay empty.
+// Level 0 (|X| <= 1, -114 dB) is row 228 of 240 (342 of 360); the rows
+// under it stay empty.
 //
 // Like scope_render, each column joins the previous one, so the trace is
 // a line from bin to bin and a peak one bin wide is drawn whole:
@@ -48,10 +54,10 @@
 // scope_render's rgb and syncs; the top level picks one of the two by
 // lower and gives the result to text_render as its background.
 //
-// Hardware: a subtractor and an adder for the row, two for the plot
-// coordinates, comparators for the
-// trace span, the plot's edges and the grid lines, and three ranks of
-// flip-flops. No multiplier.
+// Hardware: a subtractor and a constant multiply (shifts and adds) for the
+// row, two subtractors for the plot coordinates, comparators for the trace
+// span, the plot's edges and the grid lines, and three ranks of
+// flip-flops. No multiplier block.
 `timescale 1ns / 1ps
 `default_nettype none
 
@@ -59,7 +65,10 @@ module spec_render #(
 	parameter integer XW = 12,
 	parameter integer YW = 12,
 	parameter integer Y0 = 240,		// the plot's top row
-	parameter integer X0 = 64		// the plot's left column (bin 0)
+	parameter integer ROWS = 240,		// the plot's height (a multiple of 120)
+	parameter integer X0 = 64,		// the plot's left column (bin 0)
+	parameter integer CS = 0,		// each bin 2^CS columns wide
+	parameter integer RQ = 6		// rows a level, in quarters (ROWS / 40)
 ) (
 	input  wire          clk,		// pixel clock
 	input  wire          rst_n,		// synchronous reset, active low
@@ -74,11 +83,16 @@ module spec_render #(
 	localparam [23:0] C_AXIS  = 24'h808080;	// border
 	localparam [23:0] C_GRID  = 24'h404040;	// dotted division lines
 	localparam [23:0] C_BLACK = 24'h000000;
-	localparam integer BINS = 512;
-	localparam integer ROWS = 240;
+	localparam integer WIDTH = 512 << CS;	// the plot's columns
+	localparam integer HDIV  = ROWS / 6;	// rows between 20 dB lines
 	localparam [7:0]   L_TOP = 8'd152;	// level of 0 dB
 
-	assign rd_addr = x[8:0] - X0[8:0];
+	// The bin under column x: (x - X0) / 2^CS. Outside the plot it is
+	// read but not drawn.
+	/* verilator lint_off UNUSEDSIGNAL */
+	wire [XW-1:0] xr = x - X0[XW-1:0];
+	/* verilator lint_on UNUSEDSIGNAL */
+	assign rd_addr = xr[8+CS:CS];
 
 	// --- Stage 1 ------------------------------------------------------------
 	reg [XW-1:0] x1;
@@ -87,10 +101,13 @@ module spec_render #(
 	// --- Stage 2: the bin's row ----------------------------------------------
 	reg [XW-1:0] x2;
 	reg [YW-1:0] y2;
-	reg [7:0]    row2, prow;		// this column's row, the previous one's
+	reg [9:0]    row2, prow;		// this column's row, the previous one's
 
-	wire [7:0] d = L_TOP - rd_data;		// valid when rd_data < 152
-	wire [7:0] row1 = (rd_data >= L_TOP) ? 8'd0 : d + {1'b0, d[7:1]};
+	wire [7:0]  d = L_TOP - rd_data;	// valid when rd_data < 152
+	/* verilator lint_off UNUSEDSIGNAL */	// the low 2 bits are the quarter
+	wire [11:0] dq = {4'd0, d} * RQ[3:0];
+	/* verilator lint_on UNUSEDSIGNAL */
+	wire [9:0]  row1 = (rd_data >= L_TOP) ? 10'd0 : dq[11:2];
 
 	always @(posedge clk) begin
 		x1   <= x;
@@ -106,14 +123,14 @@ module spec_render #(
 	// they wrap round to large numbers, so one compare each is enough.
 	wire [XW-1:0] px = x2 - X0[XW-1:0];
 	wire [YW-1:0] py = y2 - Y0[YW-1:0];
-	wire in_plot = (px < BINS[XW-1:0]) && (py < ROWS[YW-1:0]);
+	wire in_plot = (px < WIDTH[XW-1:0]) && (py < ROWS[YW-1:0]);
 
 	wire       first = (px == {XW{1'b0}});
-	wire [7:0] lo = (first || row2 < prow) ? row2 : prow;
-	wire [7:0] hi = (first || row2 > prow) ? row2 : prow;
-	wire trace = ({{(YW-8){1'b0}}, lo} <= py) && (py <= {{(YW-8){1'b0}}, hi});
+	wire [9:0] lo = (first || row2 < prow) ? row2 : prow;
+	wire [9:0] hi = (first || row2 > prow) ? row2 : prow;
+	wire trace = ({{(YW-10){1'b0}}, lo} <= py) && (py <= {{(YW-10){1'b0}}, hi});
 
-	wire border = first || (px == BINS[XW-1:0] - 1'b1) ||
+	wire border = first || (px == WIDTH[XW-1:0] - 1'b1) ||
 		      (py == {YW{1'b0}}) || (py == ROWS[YW-1:0] - 1'b1);
 
 	integer k;
@@ -121,10 +138,10 @@ module spec_render #(
 	always @(*) begin
 		on_hdiv = 1'b0;
 		for (k = 1; k < 6; k = k + 1)
-			if ({{(32-YW){1'b0}}, py} == k * 40)
+			if ({{(32-YW){1'b0}}, py} == k * HDIV)
 				on_hdiv = 1'b1;
 	end
-	wire on_vdiv = (px[5:0] == 6'd0);	// every 64 bins
+	wire on_vdiv = (px[5+CS:0] == {(6+CS){1'b0}});	// every 64 bins
 	wire dotted  = (on_vdiv && py[1:0] == 2'd0) || (on_hdiv && px[1:0] == 2'd0);
 
 	always @(posedge clk) begin

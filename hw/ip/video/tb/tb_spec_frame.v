@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: GPL-2.0-only
-// Testbench for the split screen as the top level wires it (milestone F4):
+// Testbench for the split screen as the top level wires it (milestone F4),
+// at 1280x720 since F6:
 //
 //   frame model ─bins─> spec_mag ─> scope_frame_buf ──> spec_render ─rgb, lower─┐ (50 MHz | pixel clock)
 //   (50 MHz)                        (CW 9, DW 8)                                v
-//   video_timing ─┬─> scope_render (V_ACTIVE 240) ─rgb─────────────────> mux by lower ─> picture
+//   video_timing ─┬─> scope_render (1280 x 360) ─rgb───────────────────> mux by lower ─> picture
 //                 └─> spec_render
 //   column model ─> scope_render's read port (a sine, as in tb_text_frame)
 //
@@ -15,27 +16,31 @@
 //   peak bin |X| = 2^19 (0 dB, the top row), its neighbours 2^18 (-6 dB),
 //   every other bin noise with re and im in -64 .. 64 (about -78 dB)
 //
+// Each bin is 2 columns wide from x = 128 (bin b in columns 128 + 2b and
+// 129 + 2b), the plot rows 360 to 719 at 3 rows a dB.
+//
 // It writes the third frame to <outdir>/spec_frame.ppm and checks it:
 //
 //   - the top half has the yellow trace and no cyan; the bottom half cyan
 //     and no yellow (the mux and both halves' extents);
 //   - exactly one of the two peaks is on screen, reaching the top row of
-//     the plot (240): a picture never mixes frame A and frame B;
-//   - that peak's neighbour reaches row 252 (-6 dB, 12 rows down);
-//   - in the noise columns no trace above row 388 (-74 dB);
-//   - every plot column (64 to 575) has trace, the margins none.
+//     the plot (360): a picture never mixes frame A and frame B;
+//   - that peak's neighbour reaches row 378 (-6 dB, 18 rows down);
+//   - in the noise columns no trace above row 582 (-74 dB);
+//   - every plot column (128 to 1151) has trace, the margins none.
 `timescale 1ns / 1ps
 `default_nettype none
 
 module tb_spec_frame;
 	`include "sim.vh"
 
-	localparam integer HA = 640, VA = 480;
+	localparam integer HA = 1280, VA = 720;
+	localparam integer Y0 = 360, X0 = 128;	// the spectrum plot's corner
 
 	reg clk = 1'b0, pclk = 1'b0;
 	reg rst_n = 1'b0;
 	always #10 clk = ~clk;			// 50 MHz
-	always #19.859 pclk = ~pclk;		// 25.175 MHz
+	always #6.734 pclk = ~pclk;		// 74.25 MHz
 
 	// --- Bins (fft_stream's place) ----------------------------------------------------
 	reg               in_valid = 1'b0;
@@ -74,7 +79,7 @@ module tb_spec_frame;
 
 	// --- The chain --------------------------------------------------------------------
 	wire       wr_en, done, ready;
-	wire [8:0] wr_addr, sp_addr;
+	wire [8:0] wr_addr, sp_addr;	// 512 bins
 	wire [7:0] wr_data, sp_data;
 
 	spec_mag u_mag (
@@ -86,7 +91,11 @@ module tb_spec_frame;
 	wire [11:0] x, y;
 	wire        de_t, hs_t, vs_t, fs;
 
-	video_timing u_t (
+	video_timing #(
+		.H_ACTIVE(1280), .H_FP(110), .H_SYNC(40), .H_BP(220),
+		.V_ACTIVE(720),  .V_FP(5),   .V_SYNC(5),  .V_BP(20),
+		.HS_POS(1'b1), .VS_POS(1'b1)
+	) u_t (
 		.clk(pclk), .rst_n(rst_n), .x(x), .y(y), .de(de_t),
 		.hsync(hs_t), .vsync(vs_t), .frame_start(fs)
 	);
@@ -95,27 +104,27 @@ module tb_spec_frame;
 		.wclk(clk), .wrst_n(rst_n), .we(wr_en), .waddr(wr_addr),
 		.wdata(wr_data), .done(done), .ready(ready),
 		.rclk(pclk), .rrst_n(rst_n), .raddr(sp_addr), .rdata(sp_data),
-		.swap(y == 12'd480 && x == 12'd0)
+		.swap(y == 12'd720 && x == 12'd0)
 	);
 
 	wire [23:0] sp_rgb;
 	wire        sp_lower;
-	spec_render u_spec (
+	spec_render #(.Y0(Y0), .ROWS(360), .X0(X0), .CS(1), .RQ(9)) u_spec (
 		.clk(pclk), .rst_n(rst_n), .x(x), .y(y),
 		.rd_addr(sp_addr), .rd_data(sp_data), .rgb(sp_rgb), .lower(sp_lower)
 	);
 
-	wire [9:0]  col_addr;
+	wire [10:0] col_addr;
 	reg  [23:0] col_data;
 	integer s;
 	always @(posedge pclk) begin
-		s = 2048 + $rtoi(1500.0 * $sin(6.283185307 * col_addr / 160.0));
+		s = 2048 + $rtoi(1500.0 * $sin(6.283185307 * col_addr / 320.0));
 		col_data <= {s[11:0] + 12'd24, s[11:0] - 12'd24};
 	end
 
 	wire [23:0] s_rgb;
 	wire        s_de, s_hs, s_vs;
-	scope_render #(.V_ACTIVE(240)) u_scope (
+	scope_render #(.H_ACTIVE(1280), .V_ACTIVE(360), .CW(11)) u_scope (
 		.clk(pclk), .rst_n(rst_n), .x(x), .y(y), .de_in(de_t),
 		.hsync_in(hs_t), .vsync_in(vs_t), .rd_addr(col_addr),
 		.rd_data(col_data), .rgb(s_rgb), .de(s_de), .hsync(s_hs), .vsync(s_vs)
@@ -169,11 +178,11 @@ module tb_spec_frame;
 		for (cy = 0; cy < VA; cy = cy + 1)
 			for (cx = 0; cx < HA; cx = cx + 1) begin
 				if (px(cx, cy) == 24'hFFFF00) begin
-					if (cy < 240) yel_high = yel_high + 1;
+					if (cy < Y0) yel_high = yel_high + 1;
 					else          yel_low  = yel_low + 1;
 				end
 				if (px(cx, cy) == 24'h00FFFF) begin
-					if (cy < 240) cyan_high = cyan_high + 1;
+					if (cy < Y0) cyan_high = cyan_high + 1;
 					else          cyan_low  = cyan_low + 1;
 				end
 			end
@@ -182,20 +191,22 @@ module tb_spec_frame;
 		`CHECK(cyan_low > 512, "no spectrum in the bottom half");
 		`CHECK(cyan_high == 0, "spectrum in the top half");
 
-		ta = top_cyan(64 + 100);
-		tb = top_cyan(64 + 400);
-		`CHECK((ta == 240) != (tb == 240), "not exactly one peak at 0 dB: frames mixed or missing");
-		peak = (ta == 240) ? 100 : 400;
-		`CHECK(top_cyan(64 + ((peak == 100) ? 400 : 100)) > 388, "the other frame's peak shows");
+		// Bin b is drawn in columns X0 + 2b and X0 + 2b + 1.
+		ta = top_cyan(X0 + 2 * 100);
+		tb = top_cyan(X0 + 2 * 400);
+		`CHECK((ta == Y0) != (tb == Y0), "not exactly one peak at 0 dB: frames mixed or missing");
+		peak = (ta == Y0) ? 100 : 400;
+		`CHECK(top_cyan(X0 + 2 * ((peak == 100) ? 400 : 100)) > 582, "the other frame's peak shows");
 		// The neighbour after the peak joins up to it; the one after
-		// that comes down from -6 dB: its trace starts at row 252.
-		`CHECK(top_cyan(64 + peak + 2) == 252, "-6 dB neighbour not at row 252");
+		// that comes down from -6 dB: its trace starts at row 378 (18
+		// rows under the top: 8 levels of 2.25 rows).
+		`CHECK(top_cyan(X0 + 2 * (peak + 2)) == 378, "-6 dB neighbour not at row 378");
 
 		for (cx = 0; cx < HA; cx = cx + 1) begin
 			a = top_cyan(cx);
-			if (cx >= 64 && cx < 576) begin
+			if (cx >= X0 && cx < X0 + 1024) begin
 				if (a == VA) empty = empty + 1;
-				if ((cx < 64 + peak - 1 || cx > 64 + peak + 2) && a < 388)
+				if ((cx < X0 + 2 * (peak - 1) || cx > X0 + 2 * (peak + 2)) && a < 582)
 					noisy = noisy + 1;
 			end else if (a != VA) begin
 				margin = margin + 1;
@@ -203,7 +214,7 @@ module tb_spec_frame;
 		end
 		`CHECK(empty == 0, "plot columns without trace");
 		`CHECK(margin == 0, "trace in the margins");
-		`CHECK(noisy == 0, "noise columns above -74 dB");
+		`CHECK(noisy == 0, "noise columns above -74 dB (row 582)");
 
 		$sformat(fname, "%0s/spec_frame.ppm", outdir);
 		f = $fopen(fname, "wb");
@@ -216,7 +227,7 @@ module tb_spec_frame;
 	end
 
 	initial begin
-		#120_000_000;
+		#150_000_000;
 		$display("FAIL: timeout");
 		$finish;
 	end

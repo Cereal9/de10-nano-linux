@@ -45,7 +45,7 @@ module tb_text_frame;
 
 	// --- The chain --------------------------------------------------------------------
 	wire        buf_we, enable;
-	wire [11:0] buf_waddr, buf_raddr;
+	wire [12:0] buf_waddr, buf_raddr;	// 13 bits since text_regs 1.1 (F6)
 	wire [9:0]  buf_wdata, buf_rdata;
 	wire [11:0] x, y;
 	wire        de_t, hs_t, vs_t, fs;
@@ -62,7 +62,7 @@ module tb_text_frame;
 		.enable(enable)
 	);
 
-	text_buf u_buf (
+	text_buf #(.AW(13)) u_buf (
 		.wclk(clk), .we(buf_we), .waddr(buf_waddr), .wdata(buf_wdata),
 		.rclk(pclk), .raddr(buf_raddr), .rdata(buf_rdata)
 	);
@@ -84,7 +84,7 @@ module tb_text_frame;
 		.rd_data(col_data), .rgb(s_rgb), .de(s_de), .hsync(s_hs), .vsync(s_vs)
 	);
 
-	text_render u_text (
+	text_render #(.AW(13)) u_text (
 		.clk(pclk), .rst_n(rst_n), .enable(enable),
 		.x(x), .y(y), .de_in(de_t),
 		.buf_addr(buf_raddr), .buf_data(buf_rdata),
@@ -175,7 +175,7 @@ module tb_text_frame;
 		repeat (4) @(posedge clk);
 		rst_n = 1'b1;
 		bus_read(8'h00, v);
-		`CHECK(v == 32'h5458_0100, "text_regs ID");
+		`CHECK(v == 32'h5458_0101, "text_regs ID");
 
 		put(0,  2, 3'd1, "TB 6.4 ms/div", 13);
 		put(0, 56, 3'd2, "TRIG 2.048 V rising", 19);

@@ -2,7 +2,7 @@
 // Testbench for spec_render: video_timing drives it, a model of the frame
 // buffer's read port (one clock of latency) holds 512 levels, and every
 // visible pixel of two whole frames is checked against a reference model of
-// the bottom half from spec_render's header: black above row 240 and in
+// the bottom half from spec_render's header: black above row Y0 and in
 // the margins, the trace with the joining rule, border, dotted grid.
 //
 // Levels: random 0 to 255 (above 191 spec_mag never sends, but anything
@@ -18,15 +18,27 @@
 //             would reach up to row 0
 // The second frame uses different levels, loaded in vertical blanking.
 //
-// Also checked: lower is 1 exactly for rows 240 and down, three clocks
+// Also checked: lower is 1 exactly for rows Y0 and down, three clocks
 // after video_timing's y, and rgb is black outside DE.
+//
+// The size is parameters: this file runs 640x480 (plot 512 x 240 from
+// (64, 240)); tb_spec_render_720 includes it and runs hw/adc's case since
+// F6: 1280x720, each bin 2 columns wide, plot 1024 x 360 from (128, 360),
+// 2.25 rows a level.
 `timescale 1ns / 1ps
 `default_nettype none
 
-module tb_spec_render;
+module tb_spec_render #(
+	parameter integer HA = 640, VA = 480,
+	parameter integer Y0 = 240, ROWS = 240, X0 = 64, CS = 0, RQ = 6,
+	parameter integer H_FP = 16, H_SYNC = 96, H_BP = 48,
+	parameter integer V_FP = 10, V_SYNC = 2, V_BP = 33,
+	parameter [0:0]   SPOS = 1'b0
+);
 	`include "sim.vh"
 
-	localparam integer HA = 640, VA = 480, Y0 = 240, X0 = 64;
+	localparam integer WIDTH = 512 << CS;
+	localparam integer HT = HA + H_FP + H_SYNC + H_BP;
 
 	reg clk = 1'b0, rst_n = 1'b0;
 	always #19.859 clk = ~clk;
@@ -38,12 +50,16 @@ module tb_spec_render;
 	wire [23:0] rgb;
 	wire        lower;
 
-	video_timing u_t (
+	video_timing #(
+		.H_ACTIVE(HA), .H_FP(H_FP), .H_SYNC(H_SYNC), .H_BP(H_BP),
+		.V_ACTIVE(VA), .V_FP(V_FP), .V_SYNC(V_SYNC), .V_BP(V_BP),
+		.HS_POS(SPOS), .VS_POS(SPOS)
+	) u_t (
 		.clk(clk), .rst_n(rst_n), .x(x), .y(y), .de(de_t),
 		.hsync(hs_t), .vsync(vs_t), .frame_start(fs)
 	);
 
-	spec_render dut (
+	spec_render #(.Y0(Y0), .ROWS(ROWS), .X0(X0), .CS(CS), .RQ(RQ)) dut (
 		.clk(clk), .rst_n(rst_n), .x(x), .y(y),
 		.rd_addr(rd_addr), .rd_data(rd_data), .rgb(rgb), .lower(lower)
 	);
@@ -55,7 +71,7 @@ module tb_spec_render;
 	// --- Reference model ----------------------------------------------------------
 	function integer row;
 		input integer l;
-		row = (l >= 152) ? 0 : (152 - l) + (152 - l) / 2;
+		row = (l >= 152) ? 0 : ((152 - l) * RQ) / 4;
 	endfunction
 
 	function [23:0] expect_rgb;
@@ -64,23 +80,25 @@ module tb_spec_render;
 		begin
 			px = sx - X0;
 			py = sy - Y0;
-			if (px < 0 || px >= 512 || py < 0 || py >= 240) begin
+			if (px < 0 || px >= WIDTH || py < 0 || py >= ROWS) begin
 				expect_rgb = 24'h000000;
 			end else begin
-				r = row(lv[px]);
+				// Column px shows bin px / 2^CS; its neighbour to the
+				// left, column px - 1, may show the same bin.
+				r = row(lv[px >> CS]);
 				if (px == 0) begin
 					lo = r; hi = r;
 				end else begin
-					pr = row(lv[px-1]);
+					pr = row(lv[(px - 1) >> CS]);
 					lo = (r < pr) ? r : pr;
 					hi = (r > pr) ? r : pr;
 				end
 				if (py >= lo && py <= hi)
 					expect_rgb = 24'h00FFFF;
-				else if (px == 0 || px == 511 || py == 0 || py == 239)
+				else if (px == 0 || px == WIDTH - 1 || py == 0 || py == ROWS - 1)
 					expect_rgb = 24'h808080;
-				else if ((px % 64 == 0 && py % 4 == 0) ||
-					 (py % 40 == 0 && px % 4 == 0))
+				else if ((px % (64 << CS) == 0 && py % 4 == 0) ||
+					 (py % (ROWS / 6) == 0 && px % 4 == 0))
 					expect_rgb = 24'h404040;
 				else
 					expect_rgb = 24'h000000;
@@ -157,7 +175,7 @@ module tb_spec_render;
 		`CHECK(pix == 2 * HA * VA, "not every pixel of two frames was checked");
 		`CHECK(cyan > 2 * 512, "the model drew too little trace to test");
 		`CHECK(errs == 0, "pixels differ from the model");
-		`CHECK(low_errs == 0, "lower not 1 exactly from row 240, 3 clocks late");
+		`CHECK(low_errs == 0, "lower not 1 exactly from row Y0, 3 clocks late");
 		`CHECK(blank_errs == 0, "colour outside DE");
 		$display("spec_render: %0d pixels checked (%0d trace), %0d wrong",
 			 pix, cyan, errs);
@@ -165,7 +183,7 @@ module tb_spec_render;
 	end
 
 	initial begin
-		#60_000_000;
+		#(5.0 * HT * (VA + V_FP + V_SYNC + V_BP) * 40.0);	// five frames
 		$display("FAIL: timeout");
 		$finish;
 	end

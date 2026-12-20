@@ -3,8 +3,9 @@
 // on the 50 MHz bus clock) and text_render (read on the pixel clock),
 // milestone F5.
 //
-// One cell a character position, 80 x 30 = 2400 of them for 640 x 480
-// with 8 x 16 glyphs, in raster order: cell = row * 80 + column. A cell
+// One cell a character position, in raster order: cell = row * COLS +
+// column, with 8 x 16 glyphs. 640 x 480 has 80 x 30 = 2400 cells (AW 12);
+// 1280 x 720, what hw/adc shows since F6, has 160 x 45 = 7200 (AW 13). A cell
 // is 10 bits:
 //
 //   [9:7] colour  index into text_render's palette (0 = white)
@@ -12,9 +13,9 @@
 //                 0x00 draw nothing
 //
 // Why a colour per cell: a cell of 7 + 3 bits costs no more block RAM
-// than a plain byte. Quartus builds a 4096-deep memory from M10K blocks
-// in their 2048 x 5 shape: two blocks across for 10 bits, two deep,
-// four blocks for 8 bits or for 10.
+// than a plain byte. Quartus builds the memory from M10K blocks in their
+// 2048 x 5 shape: two blocks across for 10 bits, so four blocks for 4096
+// cells, eight for 8192.
 //
 // No swap or handshake, unlike scope_frame_buf: a character changes
 // whenever Linux writes it, and the worst a write in mid-frame can do is
