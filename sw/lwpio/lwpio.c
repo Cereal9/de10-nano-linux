@@ -15,6 +15,12 @@
 //                       ADC_IN0 ten times a second until Ctrl-C
 //   lwpio adc div <n>   set the sample period to n cycles of 50 MHz
 //                       (5000 = 10 kHz; the FPGA raises it to at least 134)
+//   lwpio text          hw/adc only: show the text layer's ID, size and state
+//   lwpio text on|off   draw the text layer or hide it
+//   lwpio text clear    blank every cell
+//   lwpio text <row> <col> <colour> <string>
+//                       write a string from that cell on (colour 0-7: white,
+//                       yellow, cyan, green, magenta, red, light blue, grey)
 //
 // `lwpio adc` is for bring-up before the kernel driver exists (milestone B
 // step 5). Don't run it while the ltc2308 driver is bound: both would
@@ -29,6 +35,8 @@
 //   0xFF200000 led_pio, 0xFF200010 sw_pio, 0xFF200020 key_pio
 // hw/adc adds the ADC registers (hw/ip/ltc2308/rtl/ltc2308_regs.v):
 //   0xFF200040 ID, +0x04 CTRL, +0x08 STATUS, +0x0C DIV, +0x10 DATA0
+// and the text layer over the HDMI screen (hw/ip/video/rtl/text_regs.v):
+//   0xFF200100 ID, +0x04 CTRL, +0x08 GEOM, +0x0C ADDR, +0x10 DATA
 
 #include <errno.h>
 #include <fcntl.h>
@@ -118,10 +126,20 @@ static int check_ready(void)
 	return 0;
 }
 
+// Text layer registers, offsets from LW_BRIDGE_BASE
+#define TXT_OFF        0x100u
+#define TXT_ID         (TXT_OFF + 0x00u)
+#define TXT_CTRL       (TXT_OFF + 0x04u)	// [0] ENABLE
+#define TXT_GEOM       (TXT_OFF + 0x08u)	// [7:0] columns, [15:8] rows
+#define TXT_ADDR       (TXT_OFF + 0x0Cu)	// next cell, row * columns + column
+#define TXT_DATA       (TXT_OFF + 0x10u)	// [6:0] char, [10:8] colour; ADDR += 1
+#define TXT_ID_MAGIC   0x5458u			// "TX", ID[31:16]
+
 static void usage(void)
 {
 	fprintf(stderr,
-		"usage: lwpio led [0-255] | sw | key | watch | msel | adc [div <n>]\n");
+		"usage: lwpio led [0-255] | sw | key | watch | msel | adc [div <n>]\n"
+		"       lwpio text [on | off | clear | <row> <col> <colour 0-7> <string>]\n");
 	exit(2);
 }
 
@@ -224,6 +242,61 @@ static int adc(volatile uint32_t *base, int argc, char **argv)
 	return 0;
 }
 
+// hw/adc: the text layer drawn over the HDMI screen (milestone F5).
+static int text(volatile uint32_t *base, int argc, char **argv)
+{
+	volatile uint32_t *r = base;
+	uint32_t id = r[TXT_ID / 4];
+	uint32_t geom = r[TXT_GEOM / 4];
+	unsigned int cols = geom & 0xffu, rows = (geom >> 8) & 0xffu;
+
+	if ((id >> 16) != TXT_ID_MAGIC) {
+		fprintf(stderr, "lwpio: no text layer at 0x%08x (ID 0x%08x): is hw/adc with F5 loaded?\n",
+			LW_BRIDGE_BASE + TXT_ID, id);
+		return 1;
+	}
+	if (argc == 2) {
+		printf("text: ID 0x%08x (version %u.%u), %u x %u cells, %s\n",
+		       id, (id >> 8) & 0xffu, id & 0xffu, cols, rows,
+		       (r[TXT_CTRL / 4] & 1u) ? "on" : "off");
+		return 0;
+	}
+	if (argc == 3 && strcmp(argv[2], "on") == 0) {
+		r[TXT_CTRL / 4] = 1u;
+		return 0;
+	}
+	if (argc == 3 && strcmp(argv[2], "off") == 0) {
+		r[TXT_CTRL / 4] = 0u;
+		return 0;
+	}
+	if (argc == 3 && strcmp(argv[2], "clear") == 0) {
+		r[TXT_ADDR / 4] = 0u;
+		for (unsigned int i = 0; i < cols * rows; i++)
+			r[TXT_DATA / 4] = ' ';
+		return 0;
+	}
+	if (argc != 6)
+		usage();
+
+	char *end;
+	unsigned long row = strtoul(argv[2], &end, 0);
+
+	if (*end != '\0' || row >= rows)
+		usage();
+	unsigned long col = strtoul(argv[3], &end, 0);
+
+	if (*end != '\0' || col >= cols)
+		usage();
+	unsigned long colour = strtoul(argv[4], &end, 0);
+
+	if (*end != '\0' || colour > 7)
+		usage();
+	r[TXT_ADDR / 4] = (uint32_t)(row * cols + col);
+	for (const char *c = argv[5]; *c; c++)
+		r[TXT_DATA / 4] = ((uint32_t)colour << 8) | ((uint32_t)*c & 0x7fu);
+	return 0;
+}
+
 int main(int argc, char **argv)
 {
 	volatile uint32_t *base;
@@ -258,6 +331,11 @@ int main(int argc, char **argv)
 		printf("key 0x%x\n", ~*key & 0x3u);
 	} else if (strcmp(argv[1], "adc") == 0) {
 		int ret = adc(base, argc, argv);
+
+		munmap((void *)base, LW_SPAN);
+		return ret;
+	} else if (strcmp(argv[1], "text") == 0) {
+		int ret = text(base, argc, argv);
 
 		munmap((void *)base, LW_SPAN);
 		return ret;
