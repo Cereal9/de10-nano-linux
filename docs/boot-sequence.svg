@@ -1,0 +1,55 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="984" height="226" viewBox="0 0 984 226" class="dia" role="img" aria-label="Boot sequence: the boot ROM loads U-Boot SPL, which sets up memory and loads U-Boot, which loads Linux, which starts Debian and the login prompt. U-Boot can also program the FPGA if the card holds soc_system.rbf.">
+<style>
+.dia{--bg:#dff1f7;--ink:#06222e;--panel:#ffffff;--soft:#c3e2ed;--muted:#355866;--pink:#e0145f;color:var(--ink)}
+@media (prefers-color-scheme:dark){.dia{--bg:#06222e;--ink:#dff1f7;--panel:#0b3445;--soft:#0e4256;--muted:#9cc6d4;--pink:#ff2e7e}}
+.bg{fill:var(--bg)}
+text{fill:var(--ink);font:500 13px Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.h{font:600 17px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.t{font:600 14px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.s{font:400 11.5px Inter,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.m{font-size:12px}
+.k{fill:var(--pink)}
+.o{fill:none;stroke:var(--ink);stroke-width:1.5}
+.r{fill:none;stroke:var(--ink);stroke-opacity:.35;stroke-width:1.2}
+.l{fill:var(--soft)}
+.c{fill:var(--panel);stroke:var(--ink);stroke-opacity:.45}
+.a{fill:var(--panel);stroke:var(--pink);stroke-width:1.8}
+.w{stroke:var(--ink);stroke-width:1.6;fill:none}
+.p{stroke:var(--pink);stroke-width:2.6;fill:none}
+.d{stroke-dasharray:6 5}
+.dt{stroke-dasharray:2 5;stroke-linecap:round;stroke-opacity:.6}
+.mi{fill:var(--ink)}.mp{fill:var(--pink)}
+</style>
+<title>Boot sequence</title>
+<rect class="bg" width="984" height="226"/>
+<defs>
+  <marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mi" d="M0 0L10 5L0 10z"/></marker>
+  <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="mp" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<rect class="c" x="20" y="50" width="160" height="56" rx="6"/>
+<text class="t" x="100" y="74" text-anchor="middle">Boot ROM</text>
+<text class="s" x="100" y="92" text-anchor="middle">on the chip</text>
+<line class="w" x1="180" y1="78" x2="214" y2="78" marker-end="url(#ai)"/>
+<rect class="c" x="216" y="50" width="160" height="56" rx="6"/>
+<text class="t" x="296" y="74" text-anchor="middle">U-Boot SPL</text>
+<text class="s" x="296" y="92" text-anchor="middle">sets up DDR3 memory</text>
+<line class="w" x1="376" y1="78" x2="410" y2="78" marker-end="url(#ai)"/>
+<rect class="c" x="412" y="50" width="160" height="56" rx="6"/>
+<text class="t" x="492" y="74" text-anchor="middle">U-Boot</text>
+<text class="s" x="492" y="92" text-anchor="middle">loads the kernel</text>
+<line class="w" x1="572" y1="78" x2="606" y2="78" marker-end="url(#ai)"/>
+<rect class="c" x="608" y="50" width="160" height="56" rx="6"/>
+<text class="t" x="688" y="74" text-anchor="middle">Linux 6.18</text>
+<text class="s" x="688" y="92" text-anchor="middle">starts the drivers</text>
+<line class="w" x1="768" y1="78" x2="802" y2="78" marker-end="url(#ai)"/>
+<rect class="c" x="804" y="50" width="160" height="56" rx="6"/>
+<text class="t" x="884" y="74" text-anchor="middle">Debian 13</text>
+<text class="s" x="884" y="92" text-anchor="middle">services and login</text>
+<text class="s" x="100" y="34" text-anchor="middle">power on</text>
+<text class="s" x="884" y="34" text-anchor="middle">serial console or SSH</text>
+<line class="p d" x1="492" y1="106" x2="492" y2="148" marker-end="url(#ap)"/>
+<rect class="a" x="412" y="150" width="160" height="56" rx="6"/>
+<text class="t" x="492" y="174" text-anchor="middle">FPGA</text>
+<text class="s" x="492" y="192" text-anchor="middle">programmed at boot</text>
+<text class="s" x="584" y="182" text-anchor="start">optional: only if the card holds soc_system.rbf</text>
+</svg>

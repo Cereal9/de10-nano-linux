@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="984" height="170" viewBox="0 0 984 170" class="dia" role="img" aria-label="A design goes from Verilog, Tcl and overlay files through make fpga and make dtbs on your computer, then make deploy copies it over SSH to the DE10-Nano, where de10-overlay programs the FPGA without a reboot.">
+<style>
+.dia{--bg:#dff1f7;--ink:#06222e;--panel:#ffffff;--soft:#c3e2ed;--muted:#355866;--pink:#e0145f;color:var(--ink)}
+@media (prefers-color-scheme:dark){.dia{--bg:#06222e;--ink:#dff1f7;--panel:#0b3445;--soft:#0e4256;--muted:#9cc6d4;--pink:#ff2e7e}}
+.bg{fill:var(--bg)}
+text{fill:var(--ink);font:500 13px Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.h{font:600 17px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.t{font:600 14px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.s{font:400 11.5px Inter,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.m{font-size:12px}
+.k{fill:var(--pink)}
+.o{fill:none;stroke:var(--ink);stroke-width:1.5}
+.r{fill:none;stroke:var(--ink);stroke-opacity:.35;stroke-width:1.2}
+.l{fill:var(--soft)}
+.c{fill:var(--panel);stroke:var(--ink);stroke-opacity:.45}
+.a{fill:var(--panel);stroke:var(--pink);stroke-width:1.8}
+.w{stroke:var(--ink);stroke-width:1.6;fill:none}
+.p{stroke:var(--pink);stroke-width:2.6;fill:none}
+.d{stroke-dasharray:6 5}
+.dt{stroke-dasharray:2 5;stroke-linecap:round;stroke-opacity:.6}
+.mi{fill:var(--ink)}.mp{fill:var(--pink)}
+</style>
+<title>From design files to a running FPGA</title>
+<rect class="bg" width="984" height="170"/>
+<defs>
+  <marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mi" d="M0 0L10 5L0 10z"/></marker>
+  <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="mp" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<rect class="o" x="15" y="15" width="560" height="140" rx="16"/>
+<text class="h" x="32" y="43">Your computer</text>
+<rect class="o" x="675" y="15" width="294" height="140" rx="16"/>
+<text class="h" x="692" y="43">DE10-Nano, running Linux</text>
+<rect class="c" x="32" y="70" width="162" height="56" rx="6"/>
+<text class="t" x="113" y="94" text-anchor="middle">Design files</text>
+<text class="s" x="113" y="112" text-anchor="middle">Verilog, Tcl, overlay</text>
+<line class="w" x1="194" y1="98" x2="210" y2="98" marker-end="url(#ai)"/>
+<rect class="c" x="212" y="70" width="162" height="56" rx="6"/>
+<text class="t" x="293" y="94" text-anchor="middle">make fpga</text>
+<text class="s" x="293" y="112" text-anchor="middle">Quartus: base.rbf</text>
+<line class="w" x1="374" y1="98" x2="390" y2="98" marker-end="url(#ai)"/>
+<rect class="c" x="392" y="70" width="162" height="56" rx="6"/>
+<text class="t" x="473" y="94" text-anchor="middle">make dtbs</text>
+<text class="s" x="473" y="112" text-anchor="middle">overlay: base.dtbo</text>
+<line class="p" x1="554" y1="98" x2="690" y2="98" marker-end="url(#ap)"/>
+<text class="t" x="625" y="84" text-anchor="middle">make deploy</text>
+<text class="s" x="625" y="120" text-anchor="middle">over SSH</text>
+<rect class="a" x="692" y="70" width="260" height="56" rx="6"/>
+<text class="t" x="822" y="94" text-anchor="middle">de10-overlay apply base</text>
+<text class="s" x="822" y="112" text-anchor="middle">programs the FPGA, no reboot</text>
+</svg>

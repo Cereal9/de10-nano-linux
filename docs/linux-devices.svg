@@ -1,0 +1,68 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="984" height="266" viewBox="0 0 984 266" class="dia" role="img" aria-label="The base design connects 8 LEDs, 4 switches and 2 buttons to PIO blocks in the FPGA. Mainline drivers turn them into LED files under /sys/class/leds, named GPIO lines and an input device.">
+<style>
+.dia{--bg:#dff1f7;--ink:#06222e;--panel:#ffffff;--soft:#c3e2ed;--muted:#355866;--pink:#e0145f;color:var(--ink)}
+@media (prefers-color-scheme:dark){.dia{--bg:#06222e;--ink:#dff1f7;--panel:#0b3445;--soft:#0e4256;--muted:#9cc6d4;--pink:#ff2e7e}}
+.bg{fill:var(--bg)}
+text{fill:var(--ink);font:500 13px Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.h{font:600 17px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.t{font:600 14px "Space Grotesk",Inter,"Segoe UI",Helvetica,Arial,sans-serif}
+.s{font:400 11.5px Inter,"Segoe UI",Helvetica,Arial,sans-serif;fill:var(--muted)}
+.m{font-size:12px}
+.k{fill:var(--pink)}
+.o{fill:none;stroke:var(--ink);stroke-width:1.5}
+.r{fill:none;stroke:var(--ink);stroke-opacity:.35;stroke-width:1.2}
+.l{fill:var(--soft)}
+.c{fill:var(--panel);stroke:var(--ink);stroke-opacity:.45}
+.a{fill:var(--panel);stroke:var(--pink);stroke-width:1.8}
+.w{stroke:var(--ink);stroke-width:1.6;fill:none}
+.p{stroke:var(--pink);stroke-width:2.6;fill:none}
+.d{stroke-dasharray:6 5}
+.dt{stroke-dasharray:2 5;stroke-linecap:round;stroke-opacity:.6}
+.mi{fill:var(--ink)}.mp{fill:var(--pink)}
+</style>
+<title>What the base design becomes in Linux</title>
+<rect class="bg" width="984" height="266"/>
+<defs>
+  <marker id="ai" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse"><path class="mi" d="M0 0L10 5L0 10z"/></marker>
+  <marker id="ap" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path class="mp" d="M0 0L10 5L0 10z"/></marker>
+</defs>
+<text class="h" x="132" y="32" text-anchor="middle">On the board</text>
+<text class="h" x="407" y="32" text-anchor="middle">In the FPGA</text>
+<text class="h" x="797" y="32" text-anchor="middle">In Linux</text>
+<rect class="c" x="32" y="50" width="200" height="56" rx="6"/>
+<text class="t" x="132" y="74" text-anchor="middle">8 LEDs</text>
+<text class="s" x="132" y="92" text-anchor="middle">LED0 to LED7</text>
+<rect class="a" x="307" y="50" width="200" height="56" rx="6"/>
+<text class="t" x="407" y="74" text-anchor="middle">PIO block</text>
+<text class="s" x="407" y="92" text-anchor="middle">0xFF200000</text>
+<rect class="c" x="627" y="50" width="340" height="56" rx="6"/>
+<text class="t" x="797" y="74" text-anchor="middle">/sys/class/leds/</text>
+<text class="s" x="797" y="92" text-anchor="middle">turn one on by writing to a file</text>
+<line class="w" x1="305" y1="78" x2="234" y2="78" marker-end="url(#ai)"/>
+<line class="p" x1="627" y1="78" x2="509" y2="78" marker-end="url(#ap)"/>
+<text class="s" x="567" y="68" text-anchor="middle">mainline driver</text>
+<rect class="c" x="32" y="122" width="200" height="56" rx="6"/>
+<text class="t" x="132" y="146" text-anchor="middle">4 switches</text>
+<text class="s" x="132" y="164" text-anchor="middle">SW0 to SW3</text>
+<rect class="a" x="307" y="122" width="200" height="56" rx="6"/>
+<text class="t" x="407" y="146" text-anchor="middle">PIO block</text>
+<text class="s" x="407" y="164" text-anchor="middle">0xFF200010</text>
+<rect class="c" x="627" y="122" width="340" height="56" rx="6"/>
+<text class="t" x="797" y="146" text-anchor="middle">GPIO lines SW0 to SW3</text>
+<text class="s" x="797" y="164" text-anchor="middle">read by name with gpioget</text>
+<line class="w" x1="232" y1="150" x2="305" y2="150" marker-end="url(#ai)"/>
+<line class="p" x1="507" y1="150" x2="625" y2="150" marker-end="url(#ap)"/>
+<text class="s" x="567" y="140" text-anchor="middle">mainline driver</text>
+<rect class="c" x="32" y="194" width="200" height="56" rx="6"/>
+<text class="t" x="132" y="218" text-anchor="middle">2 buttons</text>
+<text class="s" x="132" y="236" text-anchor="middle">KEY0 and KEY1</text>
+<rect class="a" x="307" y="194" width="200" height="56" rx="6"/>
+<text class="t" x="407" y="218" text-anchor="middle">PIO block</text>
+<text class="s" x="407" y="236" text-anchor="middle">0xFF200020</text>
+<rect class="c" x="627" y="194" width="340" height="56" rx="6"/>
+<text class="t" x="797" y="218" text-anchor="middle">input device de10-keys</text>
+<text class="s" x="797" y="236" text-anchor="middle">key presses, like a keyboard</text>
+<line class="w" x1="232" y1="222" x2="305" y2="222" marker-end="url(#ai)"/>
+<line class="p" x1="507" y1="222" x2="625" y2="222" marker-end="url(#ap)"/>
+<text class="s" x="567" y="212" text-anchor="middle">mainline driver</text>
+</svg>

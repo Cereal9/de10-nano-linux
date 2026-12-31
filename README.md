@@ -8,9 +8,8 @@ at a time (Intel/Altera Cyclone V SoC: dual Cortex-A9 plus FPGA). One
 `make` builds a bootable SD card image from mainline sources; another
 builds an FPGA design that Linux loads at runtime.
 
-Larger projects that could be built on it, an oscilloscope (a prototype is
-on the `scope` branch) and a maze solver, are kept as
-[issues](https://github.com/Cereal9/de10-nano-linux/issues).
+Ideas for larger projects, such as an oscilloscope and a maze solver, are
+kept in the [issues](https://github.com/Cereal9/de10-nano-linux/issues).
 
 ## Contents
 
@@ -33,12 +32,32 @@ Read it in order.
 ## The platform underneath
 
 Everything runs on a Linux platform built entirely from mainline
-sources: U-Boot, an LTS kernel and Debian 13. One `make` builds a
-bootable SD card image; another builds an FPGA design that Linux loads
-at runtime. Every input is pinned, every build is checked, and
-everything here has been run on the board.
+sources: U-Boot, an LTS kernel and Debian 13. Every input is pinned, every
+build is checked, and everything here has been run on the board.
 
 ![Block diagram: the dev host builds the SD image and the FPGA design and reaches the board over UART, Ethernet and microSD; on the Cyclone V, the HPS runs U-Boot, Linux and Debian and connects through three bridges to the FPGA fabric, where hw/base puts the LEDs, switches and buttons on the lightweight bridge](docs/architecture.svg)
+
+### From power-on to login
+
+The board starts from the SD card and is ready about ten seconds after the
+kernel starts. If the card holds an FPGA design, U-Boot can load it on the
+way ([boot flow](docs/boot-flow.md)).
+
+![Boot sequence: boot ROM, U-Boot SPL, U-Boot, Linux, then Debian and the login prompt; U-Boot can also program the FPGA](docs/boot-sequence.svg)
+
+### From design files to a running FPGA
+
+A new design reaches the board over the network. Linux programs the FPGA
+while it runs, with no JTAG cable and no reboot ([FPGA](docs/fpga.md)).
+
+![Pipeline: design files go through make fpga and make dtbs on your computer, make deploy copies them over SSH, and de10-overlay programs the FPGA on the board](docs/fpga-pipeline.svg)
+
+### Hardware that Linux understands
+
+Once the design is loaded, the board's LEDs, switches and buttons are normal
+Linux devices. No custom driver is needed.
+
+![The base design connects LEDs, switches and buttons to blocks in the FPGA, and mainline drivers turn them into LED files, named GPIO lines and an input device](docs/linux-devices.svg)
 
 ### Highlights
 
@@ -54,26 +73,8 @@ everything here has been run on the board.
 - **FPGA the Linux way.** `make fpga` runs Quartus from scripts. A device
   tree overlay programs the FPGA from Linux and turns its LEDs, buttons
   and switches into normal Linux devices with mainline drivers.
-- **Tested on hardware**, with a [self-test](#tested-on-hardware) that
+- **Tested on hardware**, with a [self-test](docs/building.md#board-self-test) that
   proves it.
-
-## Quick start
-
-[getting-started.md](docs/getting-started.md) goes from a new board to a
-login prompt, step by step: hardware, downloading or building the image,
-flashing and first boot. The short version, on an x86_64 Debian or Ubuntu
-host:
-
-```
-make deps && make image                 # or download a release image
-bsp/scripts/flash.sh /dev/sdX           # your card reader's device
-```
-
-Log in on the UART (115200 8N1, mini-USB J4) or over SSH as `de10`,
-password `de10nano`, changed at first login. FPGA designs:
-[fpga.md](docs/fpga.md). On a running board, `make deploy BOARD=<ip>`
-installs a new build and `make bdt BOARD=<ip>` builds, deploys and tests
-in one go ([building.md](docs/building.md)).
 
 ## What's inside
 
@@ -88,13 +89,6 @@ in one go ([building.md](docs/building.md)).
 Exact pins, including commits and the Debian snapshot date, are in
 [versions.conf](versions.conf). See
 [Reproducibility](docs/building.md#reproducibility).
-
-## Tested on hardware
-
-Everything here has been run on a rev E board.
-`bsp/scripts/board-test.sh <board-ip>` checks a running board over SSH,
-read-only: kernel, memory, services, packages against the lockfile, the
-FPGA and its bridges ([building.md](docs/building.md#board-self-test)).
 
 ## Layout
 
