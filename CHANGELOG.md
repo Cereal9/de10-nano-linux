@@ -14,6 +14,9 @@ testbenches) is a prototype, kept on the `scope` branch and the
   board test, with one log ending in `BDT PASS` or `BDT FAIL`.
 - `de10-overlay apply` refuses a design while another is applied
   (applying one over another hung the board).
+- The `hw/base` bitstream is now committed, so images built by CI carry it
+  (`.gitignore` was hiding it).
+- Dependabot proposes monthly updates to the pinned GitHub Actions.
 - `make fpga` no longer fails on a design's `prebuilt/` folder.
 - The image no longer loads a design at boot; `hw/base` is one
   `systemctl enable --now de10-overlay@base` away.

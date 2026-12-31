@@ -1,0 +1,13 @@
+# SPDX-License-Identifier: GPL-2.0-only
+# Monthly pull request with updates to the actions pinned by commit in
+# .github/workflows/. The U-Boot, kernel and Debian pins in versions.conf are
+# updated by hand.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+    groups:
+      actions:
+        patterns: ["*"]

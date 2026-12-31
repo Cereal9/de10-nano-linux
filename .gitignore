@@ -40,6 +40,9 @@ id_ed25519*
 /hw/**/*.sof
 /hw/**/*.rbf
 /hw/**/.qsys_edit/
+# Except the prebuilt bitstreams: CI has no Quartus, so the image gets them
+# from git (`make prebuilt` refreshes them)
+!/hw/*/prebuilt/*.rbf
 
 # Editor/OS noise
 *.swp

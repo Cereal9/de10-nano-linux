@@ -387,9 +387,8 @@ the image ships without package lists.
 
 The image boots with the FPGA empty. `hw/base`, the LED-and-switch
 design, loads from Linux with a device tree overlay, no reboot needed,
-once its bitstream is in `/usr/lib/firmware/` (the image carries it when
-it was built with `hw/base/prebuilt/base.rbf` present; `make deploy`
-copies it to a running board):
+once its bitstream is in `/usr/lib/firmware/`. Images built after v0.1.0
+carry it; on an older image, `make deploy` copies it to the running board:
 
 ```
 sudo systemctl enable --now de10-overlay@base

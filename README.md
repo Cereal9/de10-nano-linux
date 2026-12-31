@@ -1,6 +1,7 @@
 # de10-nano-linux
 
 [![build](https://github.com/Cereal9/de10-nano-linux/actions/workflows/build.yml/badge.svg)](https://github.com/Cereal9/de10-nano-linux/actions/workflows/build.yml)
+[![latest release](https://img.shields.io/github/v/release/Cereal9/de10-nano-linux)](https://github.com/Cereal9/de10-nano-linux/releases/latest)
 [![license: GPL-2.0](https://img.shields.io/badge/license-GPL--2.0-blue)](LICENSE)
 
 **Linux and custom FPGA logic on the Terasic DE10-Nano**, built one layer
@@ -103,7 +104,7 @@ bsp/rootfs/       package list and lockfile, setup script, files copied
 bsp/scripts/      build, release, flash, deploy and board-test scripts
 bsp/dev/          dev-board only: the sudoers rule for passwordless deploys
 hw/base/          FPGA base design (LEDs, switches, buttons) and its overlay
-hw/*/prebuilt/    each design's bitstream checksum and build note
+hw/*/prebuilt/    each design's bitstream, its checksum and build note
 .github/          CI build and release workflows
 docs/
 ```
