@@ -2,12 +2,13 @@
 
 ## Unreleased
 
-The repo is cut back to the Linux platform, ready for the next project, a
-maze that solves itself in hardware. The scope (milestones B to F and
-release v0.2.0: ADC, DMA streaming, FFT, HDMI and web scope, and their
-drivers, tools and testbenches) is kept on the `scope` branch and the
+The repo is cut back to the Linux platform and the path from a hardware
+design to a running board. The oscilloscope (milestones B to F: ADC, DMA
+streaming, FFT, HDMI and web page, with their drivers, tools and
+testbenches) is a prototype, kept on the `scope` branch and the
 `scope-v0.2` tag.
 
+- The ELEC 499 report is in `docs/report/`, as a PDF.
 - `make deploy BOARD=<ip>` installs a build on a running board so it
   survives a reboot; `make bdt BOARD=<ip>` builds, deploys and runs the
   board test, with one log ending in `BDT PASS` or `BDT FAIL`.

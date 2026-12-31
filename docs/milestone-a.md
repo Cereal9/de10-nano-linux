@@ -2,8 +2,8 @@
 
 Goal: a Linux system for the DE10-Nano built only from mainline sources,
 reproducible by anyone, that loads an FPGA design at runtime and drives it
-with stock kernel drivers. Everything later runs on it: the scope (on
-the `scope` branch) and next, the maze.
+with stock kernel drivers. Larger designs can be built on it, such as
+the oscilloscope prototype on the `scope` branch.
 
 Released as **v0.1.0** (2026-12-12): [CHANGELOG](../CHANGELOG.md).
 

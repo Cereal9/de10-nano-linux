@@ -351,7 +351,7 @@ ended every message with a STOP, so a register read (write the register
 number, then read) became two transactions. The ADV7513 HDMI transmitter
 resets its register pointer on STOP, so every read returned register 0.
 With the patch, a write followed by another message ends with a repeated
-START instead. The scope's HDMI output needed it; the maze's will too.
+START instead. Any design that uses the HDMI port needs it.
 
 ## Why mainline and not linux-socfpga
 

@@ -8,15 +8,9 @@ at a time (Intel/Altera Cyclone V SoC: dual Cortex-A9 plus FPGA). One
 `make` builds a bootable SD card image from mainline sources; another
 builds an FPGA design that Linux loads at runtime.
 
-**Next: a maze that solves itself.** The project this repo was always
-heading for, from the ELEC 499 independent study: a grid of cells, an
-entry and an exit, and hardware that finds the shortest path between
-them, with every cell working in parallel. The plan comes first, in its
-own milestone document.
-
-The earlier scope work (ADC streaming by DMA, an FFT in the FPGA, a live
-HDMI and web scope, release v0.2.0) is kept on the
-`scope` branch and the `scope-v0.2` tag.
+Larger projects that could be built on it, an oscilloscope (a prototype is
+on the `scope` branch) and a maze solver, are kept as
+[issues](https://github.com/Cereal9/de10-nano-linux/issues).
 
 ## Contents
 
@@ -32,6 +26,8 @@ Read it in order.
   releases, deploying to a board, self-test
 - [FPGA](docs/fpga.md): Quartus, `hw/base`, loading designs from Linux
 - [Debugging notes](docs/debugging-notes.md): problems hit along the way
+- [ELEC 499 report (PDF)](docs/report/de10-nano-linux-fpga-report.pdf): the independent study
+  behind this project, a living document
 - [Changelog](CHANGELOG.md)
 
 ## The platform underneath
