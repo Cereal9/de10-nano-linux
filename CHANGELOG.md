@@ -17,6 +17,8 @@ testbenches) is a prototype, kept on the `scope` branch and the
 - The `hw/base` bitstream is now committed, so images built by CI carry it
   (`.gitignore` was hiding it).
 - Dependabot proposes monthly updates to the pinned GitHub Actions.
+- CI also builds the image once a month, and when an overlay or prebuilt
+  bitstream under `hw/` changes.
 - `make fpga` no longer fails on a design's `prebuilt/` folder.
 - The image no longer loads a design at boot; `hw/base` is one
   `systemctl enable --now de10-overlay@base` away.

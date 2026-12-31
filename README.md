@@ -69,8 +69,9 @@ Linux devices. No custom driver is needed.
 - **Reproducible.** Sources pinned by tag *and* commit; Debian packages
   from a fixed snapshot date, with every version in a lockfile that CI
   enforces.
-- **Verifiable.** CI builds the image from scratch on every push.
-  Releases are built by CI and carry signed build provenance.
+- **Verifiable.** CI builds the image from scratch on every change to
+  it, and once a month. Releases are built by CI and carry signed build
+  provenance.
 - **FPGA the Linux way.** `make fpga` runs Quartus from scripts. A device
   tree overlay programs the FPGA from Linux and turns its LEDs, buttons
   and switches into normal Linux devices with mainline drivers.

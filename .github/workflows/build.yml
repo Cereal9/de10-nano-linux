@@ -1,20 +1,40 @@
 # SPDX-License-Identifier: GPL-2.0-only
 # Builds the whole image from scratch on a clean machine, on every push and
-# pull request: proof that the build doesn't depend on anything on the
-# author's PC. Uses `make release`, so it also runs the release checks (no SSH
-# keys in the image, expiring default password, package versions equal to
+# pull request that changes something in it, and once a month:
+# proof that the build doesn't depend on anything on the author's PC. Uses
+# `make release`, so it also runs the release checks (no SSH keys in the
+# image, expiring default password, package versions equal to
 # bsp/rootfs/packages.lock).
 #
-# The FPGA build (Quartus, several GB) is not run here; see docs/fpga.md.
+# The monthly run catches breakage from outside the repo: the Debian snapshot
+# server, the U-Boot and kernel repos, the runner image.
+#
+# The FPGA build (Quartus, several GB) is not run here; see docs/fpga.md. Of
+# hw/, only the overlays and the prebuilt bitstreams go into the image.
 
 name: build
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["docs/**", "**.md", "hw/**"]
+    # The last matching pattern wins, so the order matters.
+    paths:
+      - "**"
+      - "!docs/**"
+      - "!**.md"
+      - "!hw/**"
+      - "hw/*/*.dtso"
+      - "hw/*/prebuilt/**"
   pull_request:
-    paths-ignore: ["docs/**", "**.md", "hw/**"]
+    paths: # same list as above
+      - "**"
+      - "!docs/**"
+      - "!**.md"
+      - "!hw/**"
+      - "hw/*/*.dtso"
+      - "hw/*/prebuilt/**"
+  schedule:
+    - cron: "17 6 1 * *" # 06:17 UTC on the 1st
   workflow_dispatch:
 
 permissions:
